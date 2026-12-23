@@ -56,7 +56,7 @@ struct CommsMacApp: App {
                 },
                 ready: { session in
                     AnyView(Group {
-                        if let backend = session.backend { MainWindow(backend: backend) }
+                        if let backend = session.backend { MainWindow(backend: backend, drafts: session.drafts, listCache: session.listCache) }
                     })
                 }
             )
@@ -70,8 +70,8 @@ struct CommsMacApp: App {
     /// Read once; `Host.current()` can block on name lookups.
     private static let hostName = ProcessInfo.processInfo.hostName
 
-    /// Release (Developer ID + profile): the data-protection keychain, migrating a token the
-    /// earlier login-keychain build stored. Debug: the login keychain (see `CommsTokenStorage`).
+    /// The login keychain, scoped explicitly (see `CommsTokenStorage` for why 0.3.0 lost
+    /// sign-ins and how the data-protection keychain is turned back on).
     private static var tokenStore: any TokenStore { CommsTokenStorage.keychain() }
 }
 
@@ -106,17 +106,17 @@ final class CommsMacDelegate: NSObject, NSApplicationDelegate, UNUserNotificatio
         // No token: notifications stay off on this Mac; the in-app list still updates live.
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+    // Completion-handler variants, not `async` (see `NotificationTap.deliver`).
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let info = response.notification.request.content.userInfo
-        let type = info["type"] as? String
-        let thread = info["threadId"] as? String
-        await MainActor.run {
-            CommsPushCenter.shared.handleTap(userInfo: ["type": type as Any, "threadId": thread as Any])
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
+        NotificationTap.deliver(userInfo: response.notification.request.content.userInfo, route: { tap in
+            CommsPushCenter.shared.handleTap(tap)
             NSApplication.shared.activate()
-        }
+        }, completion: completionHandler)
     }
 }

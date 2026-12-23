@@ -43,6 +43,9 @@ final class PhoneTranscriptController: UIViewController, UICollectionViewDataSou
     var mediaLoader: MediaLoader = .none
     /// Try Again / Delete for undelivered bubbles.
     var sendActions: SendActions = .none
+    var linkPreviews: LinkPreviewStore?
+    /// Voice-message transcripts drawn under their waveforms (part of each row's layout).
+    var voiceTranscripts: VoiceTranscriptStore?
     /// Reply, tapbacks, reaction details (the long-press / double-tap overlay).
     var interactions: MessageInteractions = .none
     /// Bubble frames by message id (and whole message views by `rowKey`), in each row's space.
@@ -237,7 +240,7 @@ final class PhoneTranscriptController: UIViewController, UICollectionViewDataSou
             return
         }
         pending = nil
-        let newItems = Self.items(rows: newRows, caption: newCaption, isGroup: isGroup, metrics: metrics)
+        let newItems = Self.items(rows: newRows, caption: newCaption, isGroup: isGroup, metrics: metrics, voice: voiceDisplays)
         guard newItems != items else {
             rows = newRows
             caption = newCaption
@@ -296,19 +299,29 @@ final class PhoneTranscriptController: UIViewController, UICollectionViewDataSou
     }
 
     /// Items newest first: the rows reversed, then the caption (the oldest, top-most item).
-    static func items(rows: [TranscriptRow], caption: String?, isGroup: Bool, metrics: BubbleMetrics) -> [TranscriptItem] {
+    static func items(rows: [TranscriptRow], caption: String?, isGroup: Bool, metrics: BubbleMetrics,
+                      voice: (CommsMessage) -> [String: VoiceTranscriptDisplay] = { _ in [:] }) -> [TranscriptItem] {
         let receipt = Receipt.forLast(rows, isGroup: isGroup)
         var out: [TranscriptItem] = []
         out.reserveCapacity(rows.count + 1)
         for i in rows.indices.reversed() {
+            var voiceDisplays: [String: VoiceTranscriptDisplay] = [:]
+            if case .message(let m, _, _, _) = rows[i], !m.attachments.isEmpty { voiceDisplays = voice(m) }
             let context = TranscriptRowContext(
                 isGroup: isGroup,
                 spacingAbove: TranscriptRowView.spacingAbove(rows[i], after: i > 0 ? rows[i - 1] : nil, metrics: metrics),
-                receipt: receipt?.id == rows[i].id ? receipt?.receipt : nil)
+                receipt: receipt?.id == rows[i].id ? receipt?.receipt : nil,
+                voice: voiceDisplays)
             out.append(.row(rows[i], context))
         }
         if let caption, !rows.isEmpty { out.append(.caption(caption)) }
         return out
+    }
+
+    /// The transcripts each message row draws (nothing without a store).
+    private var voiceDisplays: (CommsMessage) -> [String: VoiceTranscriptDisplay] {
+        guard let store = voiceTranscripts else { return { _ in [:] } }
+        return { store.displays(for: $0) }
     }
 
     /// Take new layout inputs; what changes heights re-measures every row.
@@ -393,7 +406,7 @@ final class PhoneTranscriptController: UIViewController, UICollectionViewDataSou
         isInserting = true
         defer { isInserting = false }
         heights.removeAll()
-        items = Self.items(rows: rows, caption: caption, isGroup: isGroup, metrics: metrics)
+        items = Self.items(rows: rows, caption: caption, isGroup: isGroup, metrics: metrics, voice: voiceDisplays)
         layout.heights = items.indices.map(height(at:))
         layout.invalidateLayout()
         UIView.performWithoutAnimation { collectionView.reloadData() }
@@ -443,6 +456,7 @@ final class PhoneTranscriptController: UIViewController, UICollectionViewDataSou
                 .environment(\.selfSenderIDs, selfSenderIDs)
                 .environment(\.outgoingGradientHeight, screenHeight)
                 .environment(\.sendActions, sendActions)
+                .environment(\.linkPreviews, linkPreviews)
                 .environment(\.messageInteractions, interactions)
                 .environment(\.bubbleContentReporter, { [weak self] id, frame in self?.bubbleFrames[id] = frame })
                 .environment(\.messageOverlayPresenter, { [weak self] id, mode in self?.presentOverlay(messageID: id, mode: mode) })

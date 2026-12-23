@@ -35,8 +35,9 @@ struct ReplyComposeBanner: View {
                     .font(.system(size: 18))
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(.secondary)
+                    .hitTarget(width: 20, height: 20)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .accessibilityLabel("Cancel Reply")
             .accessibilityIdentifier("reply-cancel")
         }

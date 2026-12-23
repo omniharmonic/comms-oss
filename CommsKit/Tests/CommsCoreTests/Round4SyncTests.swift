@@ -75,7 +75,10 @@ final class Round4SyncTests: XCTestCase {
         let relaunch = OmniStore(backend: b, presence: FixedPresence(true), pollInterval: .milliseconds(10), maxPolls: 50)
         await relaunch.load("th_o")
         XCTAssertNil(relaunch.reply("th_o"))
-        XCTAssertNil(relaunch.apply(CommsEvent(id: "e2", kind: .threadUpdated, payload: ["threadId": "other", "reason": "omni"])), "a thread not shown here is not loaded")
+        // A thread not shown here is not loaded; only Needs You is read again (a draft may have
+        // appeared or been decided there).
+        await relaunch.apply(CommsEvent(id: "e2", kind: .threadUpdated, payload: ["threadId": "other", "reason": "omni"]))?.value
+        XCTAssertNil(relaunch.state("other"), "a thread not shown here is not loaded")
     }
 
     func testPushDeviceLinesSayWhatAppleAnswered() {

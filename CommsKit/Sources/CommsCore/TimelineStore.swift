@@ -9,6 +9,8 @@ import PrismTransport
 @MainActor @Observable
 public final class TimelineStore {
     public let threadID: String
+    /// Link previews Prism fetches for this conversation's messages (`message.link`).
+    public let linkPreviews: LinkPreviewStore
     /// The thread (from the list when the transcript opens, then from `thread(id:)`).
     public private(set) var thread: CommsThread?
     public private(set) var members: [CommsMember] = []
@@ -19,6 +21,8 @@ public final class TimelineStore {
     /// More history exists before the oldest loaded message.
     public private(set) var hasMore = false
     public private(set) var isLoading = false
+    /// Before the first load an empty transcript is unknown, not empty.
+    public private(set) var hasStartedLoading = false
     /// "Can't reach WhatsApp right now" while the source network cannot answer (503).
     public private(set) var sourceError: String?
     /// Any other failure to load ("Couldn't load messages.").
@@ -285,6 +289,7 @@ public final class TimelineStore {
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.outbox = outbox ?? Outbox(backend: backend, now: now)
+        self.linkPreviews = LinkPreviewStore(backend: backend)
         self.reactionNow = now
         self.backend = backend
         self.threadID = threadID
@@ -308,6 +313,7 @@ public final class TimelineStore {
         generation += 1
         let gen = generation
         isLoading = true
+        hasStartedLoading = true
         // A fresh newest page supersedes any stalled older paging.
         isStalled = false
         defer { if gen == generation { isLoading = false } }
@@ -574,6 +580,40 @@ public final class TimelineStore {
 
     public func cancelReply() { replyTarget = nil }
 
+    // MARK: Drafts
+
+    /// A restored draft's channel, topic and Reply All, until the thread detail says they exist.
+    @ObservationIgnored private var restoring: ComposerContext?
+
+    /// Where what is being composed will go (saved with the draft).
+    public var composerContext: ComposerContext {
+        ComposerContext(replyTo: replyTarget, channel: pickedChannel ?? restoring?.channel,
+                        topicID: isForum ? (selectedTopicID ?? frozenTopicID ?? pickedTopicID) : restoring?.topicID,
+                        replyAll: emailReplyAll || (restoring?.replyAll ?? false))
+    }
+
+    /// The conversation opened with a saved draft: the reply, channel and topic it was for.
+    public func restoreComposer(_ c: ComposerContext) {
+        replyTarget = c.replyTo
+        pickedTopicID = c.topicID
+        frozenTopicID = c.topicID
+        restoring = c
+        applyRestored(final: false)
+    }
+
+    private func applyRestored(final: Bool) {
+        guard let c = restoring else { return }
+        if let channel = c.channel, pickedChannel == nil { pickedChannel = channel }
+        if c.replyAll { setEmailReplyAll(true) }
+        guard final else { return }
+        restoring = nil
+        // The topic was closed meanwhile: the default one, shown in the "To #…" chip.
+        if let t = c.topicID, pickedTopicID == t, !topics.contains(where: { $0.id == t }) {
+            pickedTopicID = nil
+            frozenTopicID = isComposing ? defaultTopicID : nil
+        }
+    }
+
     /// What the composer's Send does: the draft goes out as a reply when one was started.
     public func sendComposed(text: String, attachments: [OutgoingAttachment] = [], mentions: [ComposerMention] = []) async {
         let reply = replyTarget
@@ -691,6 +731,7 @@ public final class TimelineStore {
         }
         let newTopics = d.topics ?? []
         if topics != newTopics { topics = newTopics }
+        applyRestored(final: true)
         if let t = selectedTopicID, !newTopics.isEmpty, !newTopics.contains(where: { $0.id == t }) {
             // The topic is gone (closed / left): back to All Topics.
             selectTopic(nil)
@@ -710,6 +751,7 @@ public final class TimelineStore {
             echoClientIDs = echoClientIDs.filter { loaded.contains($0.key) }
         }
         isRelayouting = true
+        outbox.drafts.reconcile(threadID, messages: messages)
         let adopted = outbox.reconcile(threadID: threadID, messages: messages, arrivedAt: { [arrivals] in arrivals[$0] })
         isRelayouting = false
         for (mid, cid) in adopted where echoClientIDs[mid] != cid {

@@ -119,6 +119,13 @@ public protocol ChatBackend: Sendable {
     func tidyIgnore(threadID: String) async throws -> CommsTidyResult
     func tidyUndo(actionID: String) async throws -> CommsTidyResult
 
+    // MARK: Link previews (the server fetches them; a stranger's link only after a tap)
+
+    /// The server declared `capabilities.linkPreviews.enabled` at the last check.
+    var linkPreviewsAvailable: Bool { get }
+    /// The preview for a message's `link`. `tap: false` only for an `auto` link.
+    func linkPreview(threadID: String, messageID: String, tap: Bool) async throws -> CommsLinkPreviewResult
+
     // MARK: Omni in Comms (Phase 4, D9: Omni proposes, the owner approves the exact text)
 
     /// The server declared `capabilities.omni.enabled` at the last check.
@@ -188,6 +195,14 @@ extension ChatBackend {
     public func tidyCreate(threadID: String, name: String, allowSimilar: Bool) async throws -> CommsTidyResult { throw CommsTidyRefusal.disabled }
     public func tidyIgnore(threadID: String) async throws -> CommsTidyResult { throw CommsTidyRefusal.disabled }
     public func tidyUndo(actionID: String) async throws -> CommsTidyResult { throw CommsTidyRefusal.disabled }
+}
+
+extension ChatBackend {
+    /// A backend without link previews offers none (no toggle, no card).
+    public var linkPreviewsAvailable: Bool { false }
+    public func linkPreview(threadID: String, messageID: String, tap: Bool) async throws -> CommsLinkPreviewResult {
+        CommsLinkPreviewResult(preview: nil, state: .none)
+    }
 }
 
 extension ChatBackend {
@@ -291,20 +306,31 @@ public struct PrismChatBackend: ChatBackend {
     /// The last verified capabilities' operations (pins are offered only when listed).
     private let operations = OSAllocatedUnfairLock<Set<String>>(initialState: [])
     private let omniOn = OSAllocatedUnfairLock<Bool>(initialState: false)
+    private let previewsOn = OSAllocatedUnfairLock<Bool>(initialState: false)
 
     public init(client: CommsClient) {
         self.client = client
         omni = OmniClient(transport: client.client)
     }
 
+    /// Sent with every request of the live client (`Session`): this build shows Omni's pictures
+    /// and videos, so the server lists media drafts and lets them be approved (without it they are
+    /// hidden and deciding one is `409 update_app`).
+    public static let featureHeaders = ["X-Comms-Features": "omni-media"]
+
     public func capabilities() async throws -> CommsCapabilities {
         let caps = try await client.capabilities()
         limits.withLock { $0 = caps.send }
         operations.withLock { $0 = Set(caps.operations) }
         omniOn.withLock { $0 = caps.omniEnabled }
+        previewsOn.withLock { $0 = caps.linkPreviewsEnabled }
         return caps
     }
     public var omniAvailable: Bool { omniOn.withLock { $0 } }
+    public var linkPreviewsAvailable: Bool { previewsOn.withLock { $0 } }
+    public func linkPreview(threadID: String, messageID: String, tap: Bool) async throws -> CommsLinkPreviewResult {
+        try await client.linkPreview(threadID: threadID, messageID: messageID, tap: tap)
+    }
     public func omniState(threadID: String) async throws -> CommsOmniState { try await client.omni(threadID: threadID) }
     public func askOmni(threadID: String, instruction: String, messageIDs: [String], idempotencyKey: IdempotencyKey) async throws -> CommsOmniStart {
         try await client.assist(threadID: threadID, instruction: instruction, messageIDs: messageIDs, idempotencyKey: idempotencyKey)
@@ -471,6 +497,8 @@ extension CommsNotifySettings {
         if let v = patch.hidePreviews { s.hidePreviews = v }
         if let v = patch.readReceipts { s.readReceipts = v }
         for (k, v) in patch.readReceiptsByNetwork ?? [:] { s.readReceiptsByNetwork[k] = v }
+        if let v = patch.keepArchived { s.keepArchived = v }
+        if let v = patch.knownPeopleAlways { s.knownPeopleAlways = v }
         return s
     }
 }

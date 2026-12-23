@@ -5,7 +5,7 @@ import SwiftUI
 // Owner folders on screen (sprint Task 9; polish r2 owner redirect): no paging gestures and no
 // strip — "too easy to swipe away accidentally". The page is chosen from ONE menu: on iPhone the
 // list's top-left button, on the Mac a title button at the top of the sidebar. It lists Comms
-// (All), each owner folder, then Needs You (Omni's proposals, a list of its own), then New
+// (All), each owner folder, Needs You (Omni's proposals, a list of its own), then Unknown Senders, Archived…, then New
 // Folder… / Edit Folders…, and on a folder page that folder's Notifications ▸. ⌃⌘← / ⌃⌘→ still
 // page on a keyboard.
 
@@ -28,7 +28,7 @@ struct ListPageMenuItems: View {
         // Dividers, not Sections: menu items inside a Section lose their accessibility ids.
         ForEach(Array(store.pages.enumerated()), id: \.offset) { i, page in
             let title = page.flatMap { id in store.folders.first { $0.id == id }?.name } ?? "Comms"
-            Toggle(isOn: Binding(get: { !store.showsNeedsYou && store.pageIndex == i },
+            Toggle(isOn: Binding(get: { page == nil ? store.isShowing(.inbox) : !store.showsNeedsYou && store.pageIndex == i },
                                  set: { if $0 { withAnimation(.snappy) { store.showPage(i) } } })) {
                 Label(title, systemImage: page == nil ? "bubble.left.and.bubble.right" : "folder")
             }
@@ -39,6 +39,15 @@ struct ListPageMenuItems: View {
                 Label(n > 0 ? "Needs You (\(n))" : "Needs You", systemImage: OmniStyle.sparkle)
             }
             .accessibilityIdentifier("folder-page-needs-you")
+        }
+        Divider()
+        // Comms' own folders: here as well as in the Filter menu, since this is where people look.
+        ForEach(FilterState.folders.filter { $0 != .inbox }, id: \.title) { folder in
+            Toggle(isOn: Binding(get: { store.isShowing(folder) },
+                                 set: { if $0 { withAnimation(.snappy) { store.showSystemFolder(folder) } } })) {
+                Label(folder.title, systemImage: folder.symbol)
+            }
+            .accessibilityIdentifier("folder-page-\(folder.title)")
         }
         if let onTidy, tidyCount > 0 {
             Button(action: onTidy) {

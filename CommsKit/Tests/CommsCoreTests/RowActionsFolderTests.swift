@@ -134,6 +134,32 @@ final class RowActionsFolderTests: XCTestCase {
         XCTAssertEqual(store.folders.map(\.name), ["Family"])
     }
 
+    /// The Folders menu lists Unknown Senders, Archived… too, and "Comms" leads back from them.
+    func testSystemFoldersFromTheFoldersMenu() async {
+        let b = backend()
+        let store = ThreadListStore(backend: b)
+        b.setFolders([("Work", ["th_0"])])
+        await store.loadFolders()
+        store.filter.unread = true
+        XCTAssertTrue(store.isShowing(.inbox))
+        store.showSystemFolder(.archived)
+        await store.loadTask?.value
+        XCTAssertEqual(b.threadQueries.last?.folder, .archived)
+        XCTAssertTrue(store.isShowing(.archived))
+        XCTAssertFalse(store.isShowing(.inbox), "Comms is not ticked while Archived is open")
+        store.showPage(0)
+        XCTAssertTrue(store.isShowing(.inbox), "Comms leads back")
+        store.showSystemFolder(.strangers)
+        store.showPage(1)
+        XCTAssertEqual(store.currentFolder?.name, "Work")
+        XCTAssertFalse(store.isShowing(.strangers))
+        store.showNeedsYou()
+        store.showSystemFolder(.strangers)
+        XCTAssertFalse(store.showsNeedsYou)
+        XCTAssertTrue(store.isShowing(.strangers))
+        XCTAssertTrue(store.filter.unread, "Filter By stays")
+    }
+
     func testFolderEventsRefetchFoldersAndADeletedPageFallsBack() async {
         let b = backend()
         let store = ThreadListStore(backend: b)

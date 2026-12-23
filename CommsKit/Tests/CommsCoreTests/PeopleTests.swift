@@ -146,6 +146,183 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(thread.merged(with: nil), thread)
     }
 
+    // MARK: Call options by source (owner 2026-12: "call them if it's an SMS, or FaceTime if
+    // it's an iMessage, or call them in Telegram if it's Telegram")
+
+    /// A merged person: an iMessage number that is also on the person note, an SMS-only
+    /// number, a WhatsApp-only number, an iMessage address, a mail-only address, Telegram.
+    private func mergedPerson() -> CommsContact {
+        CommsContact(
+            phones: [.init(value: "+15550001", sources: ["imessage", "contact"]),
+                     .init(value: "+15550002", sources: ["sms"]),
+                     .init(label: "WhatsApp", value: "+15550003", sources: ["whatsapp"])],
+            emails: [.init(value: "kev@icloud.test", sources: ["imessage"]),
+                     .init(value: "kev@work.test", sources: ["email"]),
+                     .init(value: "kev@home.test", sources: ["contact"])],
+            handles: [.init(network: .whatsapp, value: "+15550003", kind: .phone),
+                      .init(network: .telegram, value: "@kev_example", kind: .username)])
+    }
+
+    func testEachOptionFollowsItsSource() {
+        let o = CallRoutes.options(contact: mergedPerson())
+        XCTAssertEqual(urls(o), [
+            "facetime-audio://+15550001", "facetime://+15550001", "tel:+15550001", // iMessage + the person note
+            "tel:+15550002",                                                       // SMS: a phone call
+            "facetime-audio://kev@icloud.test", "facetime://kev@icloud.test",      // an iMessage address
+            "https://wa.me/15550003", "tg://resolve?domain=kev_example",           // the apps
+        ])
+        XCTAssertEqual(o.map(\.title), ["FaceTime Audio", "FaceTime", "Phone", "Phone", "FaceTime Audio", "FaceTime", "Open in WhatsApp", "Open in Telegram"])
+        // No real call link exists for these apps: they are labelled as what they do.
+        XCTAssertEqual(o.filter { $0.kind == .app }.map(\.title), ["Open in WhatsApp", "Open in Telegram"])
+        XCTAssertEqual(CallRoutes.mail(contact: mergedPerson())?.absoluteString, "mailto:kev@icloud.test", "mail is not a call: any address")
+        for x in o { XCTAssertTrue(CallLinks.isAllowed(x.url), x.url.absoluteString) }
+    }
+
+    /// Owner 2026-12-07: an iMessage number is a phone number too, so it also offers Phone;
+    /// an iMessage email address cannot be dialled and stays FaceTime only.
+    func testAnIMessageNumberAlsoOffersPhoneAnIMessageAddressDoesNot() {
+        let c = CommsContact(phones: [.init(value: "+15550007", sources: ["imessage"])], emails: [.init(value: "kev@icloud.test", sources: ["imessage"])])
+        let o = CallRoutes.options(contact: c)
+        XCTAssertEqual(urls(o), ["facetime-audio://+15550007", "facetime://+15550007", "tel:+15550007",
+                                 "facetime-audio://kev@icloud.test", "facetime://kev@icloud.test"])
+        // In the iMessage chat FaceTime still leads; Phone follows.
+        XCTAssertEqual(urls(CallRoutes.audio(CallRoutes.options(contact: c, networks: [.imessage]))),
+                       ["facetime-audio://+15550007", "facetime-audio://kev@icloud.test", "tel:+15550007"])
+    }
+
+    func testAWhatsAppOnlyContactOffersWhatsAppAndNothingElse() {
+        let c = CommsContact(phones: [.init(label: "WhatsApp", value: "+15550003", sources: ["whatsapp"])],
+                             handles: [.init(network: .whatsapp, value: "+15550003", kind: .phone)])
+        let o = CallRoutes.options(contact: c)
+        XCTAssertEqual(urls(o), ["https://wa.me/15550003"])
+        XCTAssertEqual(CallRoutes.audio(o).map(\.title), ["Open in WhatsApp"])
+        XCTAssertEqual(CallRoutes.video(o).map(\.title), ["Open in WhatsApp"])
+        // A mail-thread address is not a FaceTime address.
+        XCTAssertEqual(CallRoutes.options(contact: CommsContact(emails: [.init(value: "a@example.test", sources: ["email"])])), [])
+        // A number on the person note alone is a phone number: a phone call.
+        XCTAssertEqual(urls(CallRoutes.options(contact: CommsContact(phones: [.init(value: "+15550009", sources: ["contact"])]))), ["tel:+15550009"])
+    }
+
+    func testTheSameNumberFromTwoSourcesAppearsOnceWithEveryFittingOption() {
+        // One list, the number written two ways.
+        let twice = CommsContact(phones: [.init(value: "+15550001", sources: ["sms"]), .init(value: "+1 (555) 0001", sources: ["imessage"])])
+        XCTAssertEqual(urls(CallRoutes.options(contact: twice)), ["facetime-audio://+15550001", "facetime://+15550001", "tel:+15550001"])
+        // Thread contact + person contact (Details): the sources unite.
+        let merged = CommsContact(phones: [.init(value: "+15550001", sources: ["sms"])])
+            .merged(with: CommsContact(phones: [.init(label: "mobile", value: "+1 555 0001", sources: ["imessage", "sms"])]))
+        XCTAssertEqual(merged.phones, [.init(label: "mobile", value: "+15550001", sources: ["sms", "imessage"])])
+        XCTAssertEqual(urls(CallRoutes.options(contact: merged)), ["facetime-audio://+15550001", "facetime://+15550001", "tel:+15550001"])
+        // The same address twice.
+        let mail = CommsContact(emails: [.init(value: "A@example.test", sources: ["email"]), .init(value: "a@example.test", sources: ["imessage"])])
+        XCTAssertEqual(urls(CallRoutes.options(contact: mail)), ["facetime-audio://A@example.test", "facetime://A@example.test"])
+    }
+
+    /// Owner on 0.4.0 (20): "the call menu shows multiple FaceTime options". One per iMessage
+    /// number and address is meant; what was missing is which one each row calls.
+    func testRowsThatShareATitleNameTheirNumberOrAddress() {
+        let c = CommsContact(phones: [.init(value: "+1 (555) 010-2233", sources: ["imessage"])], emails: [.init(value: "maya@example.test", sources: ["imessage"])])
+        let o = CallRoutes.options(contact: c)
+        XCTAssertEqual(o.map(\.label), [
+            "FaceTime Audio · +15550102233", "FaceTime · +15550102233", "Phone",
+            "FaceTime Audio · maya@example.test", "FaceTime · maya@example.test",
+        ])
+        XCTAssertEqual(o.map(\.title), ["FaceTime Audio", "FaceTime", "Phone", "FaceTime Audio", "FaceTime"], "titles stay plain")
+        // Every menu built from them keeps the labels (the toolbar's is the one in the report).
+        XCTAssertEqual(CallRoutes.toolbar(o).map(\.label), [
+            "FaceTime · +15550102233", "FaceTime · maya@example.test",
+            "FaceTime Audio · +15550102233", "Phone", "FaceTime Audio · maya@example.test",
+        ])
+        XCTAssertEqual(CallRoutes.video(o).map(\.label), ["FaceTime · +15550102233", "FaceTime · maya@example.test"])
+        // One number or address: nothing to tell apart, the plain title.
+        let one = CallRoutes.options(contact: CommsContact(phones: [.init(value: "+15550102233", sources: ["imessage"])]))
+        XCTAssertEqual(one.map(\.label), ["FaceTime Audio", "FaceTime", "Phone"])
+        XCTAssertEqual(one.map(\.titleRepeats), [false, false, false])
+        // Two phone numbers: the Phone rows say which too.
+        XCTAssertEqual(CallRoutes.options(contact: mergedPerson()).map(\.label), [
+            "FaceTime Audio · +15550001", "FaceTime · +15550001", "Phone · +15550001", "Phone · +15550002",
+            "FaceTime Audio · kev@icloud.test", "FaceTime · kev@icloud.test", "Open in WhatsApp", "Open in Telegram",
+        ])
+    }
+
+    func testOneFaceTimePairPerDistinctNumberOrAddress() {
+        // The same number in every spelling a contact carries, the same address in two cases.
+        let c = CommsContact(
+            phones: [.init(value: "+1 (555) 010-2233", sources: ["imessage"]), .init(value: "+15550102233", sources: ["sms"]),
+                     .init(value: "1.555.010.2233", sources: ["contact"]), .init(label: "mobile", value: "(555) 010-2233", sources: ["contact"])],
+            emails: [.init(value: "Maya@Example.test", sources: ["imessage"]), .init(value: " maya@example.test ", sources: ["imessage", "email"])])
+        let o = CallRoutes.options(contact: c)
+        XCTAssertEqual(urls(o), [
+            "facetime-audio://+15550102233", "facetime://+15550102233", "tel:+15550102233",
+            "facetime-audio://Maya@Example.test", "facetime://Maya@Example.test",
+        ])
+        XCTAssertEqual(o.filter { $0.title == "FaceTime" }.count, 2, "one per distinct number or address")
+        XCTAssertEqual(Set(o.map(\.id)).count, o.count)
+        // A number stored without its country code is the full number ending in it, whichever
+        // comes first: the full number is the one called, and it takes both entries' sources.
+        let bareFirst = CommsContact(phones: [.init(value: "555 010 2233", sources: ["contact"]), .init(value: "+15550102233", sources: ["imessage"])])
+        XCTAssertEqual(urls(CallRoutes.options(contact: bareFirst)), ["facetime-audio://+15550102233", "facetime://+15550102233", "tel:+15550102233"])
+        XCTAssertEqual(CallRoutes.options(contact: bareFirst).map(\.label), ["FaceTime Audio", "FaceTime", "Phone"])
+        let smsFull = CommsContact(phones: [.init(value: "+15550102233", sources: ["sms"]), .init(value: "5550102233", sources: ["imessage"])])
+        XCTAssertEqual(urls(CallRoutes.options(contact: smsFull)), ["facetime-audio://+15550102233", "facetime://+15550102233", "tel:+15550102233"])
+        // Two full numbers that merely end alike are two numbers; so is a short one nothing ends in.
+        let two = CommsContact(phones: [.init(value: "+15550102233", sources: ["sms"]), .init(value: "+445550102233", sources: ["sms"]), .init(value: "5550109999", sources: ["sms"])])
+        XCTAssertEqual(urls(CallRoutes.options(contact: two)), ["tel:+15550102233", "tel:+445550102233", "tel:+5550109999"])
+        // Once a number is known in full, a longer full number ending in it is still another number.
+        let known = CommsContact(phones: [.init(value: "15550102233", sources: ["sms"]), .init(value: "+15550102233", sources: ["sms"]), .init(value: "+4415550102233", sources: ["sms"])])
+        XCTAssertEqual(urls(CallRoutes.options(contact: known)), ["tel:+15550102233", "tel:+4415550102233"])
+    }
+
+    func testAServerWithoutSourcesKeepsTheOldMenu() {
+        // nil, empty and all-unknown sources: every call a number or address could take.
+        for sources in [nil, [], ["future"]] as [[String]?] {
+            let c = CommsContact(phones: [.init(value: "+15550001", sources: sources)], emails: [.init(value: "a@example.test", sources: sources)])
+            XCTAssertEqual(urls(CallRoutes.options(contact: c)), [
+                "facetime-audio://+15550001", "facetime://+15550001", "tel:+15550001",
+                "facetime-audio://a@example.test", "facetime://a@example.test",
+            ])
+        }
+    }
+
+    func testTheOpenThreadsNetworkLeadsEveryMenu() {
+        let c = mergedPerson()
+        func first(_ networks: [CommsNetwork]) -> [String] {
+            let o = CallRoutes.options(contact: c, networks: networks)
+            return [o.first, CallRoutes.toolbar(o).first, CallRoutes.audio(o).first, CallRoutes.video(o).first].map { $0?.url.absoluteString ?? "-" }
+        }
+        XCTAssertEqual(first([.telegram]), Array(repeating: "tg://resolve?domain=kev_example", count: 4))
+        XCTAssertEqual(first([.whatsapp]), Array(repeating: "https://wa.me/15550003", count: 4))
+        // SMS: the phone call leads (the video menu has no phone call, so FaceTime leads there).
+        XCTAssertEqual(first([.sms]), ["tel:+15550001", "tel:+15550001", "tel:+15550001", "facetime://+15550001"])
+        // iMessage: FaceTime leads; the toolbar's video circle puts video before audio.
+        XCTAssertEqual(first([.imessage]), ["facetime-audio://+15550001", "facetime://+15550001", "facetime-audio://+15550001", "facetime://+15550001"])
+        // The rest keeps one stable order behind the thread's own.
+        XCTAssertEqual(urls(CallRoutes.options(contact: c, networks: [.telegram])), [
+            "tg://resolve?domain=kev_example",
+            "facetime-audio://+15550001", "facetime://+15550001", "tel:+15550001", "tel:+15550002",
+            "facetime-audio://kev@icloud.test", "facetime://kev@icloud.test", "https://wa.me/15550003",
+        ])
+        XCTAssertEqual(urls(CallRoutes.toolbar(CallRoutes.options(contact: c))), [
+            "facetime://+15550001", "facetime://kev@icloud.test",
+            "facetime-audio://+15550001", "tel:+15550001", "tel:+15550002", "facetime-audio://kev@icloud.test",
+            "https://wa.me/15550003", "tg://resolve?domain=kev_example",
+        ], "no thread: video, audio, apps as before")
+    }
+
+    /// The toolbar builds from the thread's contact, Details from thread + person, the person
+    /// card from the person: for one person they offer the same options.
+    func testToolbarDetailsAndPersonCardAgree() {
+        let person = mergedPerson()
+        // The server sends a DM the person's whole contact, the open chat's own ids first.
+        let thread = CommsContact(phones: Array(person.phones.reversed()), emails: Array(person.emails.reversed()), handles: Array(person.handles.reversed()))
+        let toolbar = CallRoutes.options(contact: thread, networks: [.telegram])
+        let details = CallRoutes.options(contact: thread.merged(with: person), networks: [.telegram])
+        let card = CallRoutes.options(contact: person)
+        XCTAssertEqual(toolbar, details, "the same menu, in the same order")
+        XCTAssertEqual(Set(toolbar.map(\.id)), Set(card.map(\.id)))
+        XCTAssertEqual(toolbar.count, card.count, "nothing twice")
+        XCTAssertEqual(toolbar.first?.title, "Open in Telegram")
+    }
+
     func testUnknownStatusFromTheServerIsNeverAdmittedByAStatusFilter() {
         var t = FixtureMessages.thread(id: "f", title: "f")
         t.status = .unknown("snoozed")

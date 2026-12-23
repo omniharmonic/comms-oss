@@ -1,5 +1,6 @@
 #if os(macOS)
 import AppKit
+import CommsClient
 import CommsCore
 import SwiftUI
 
@@ -35,6 +36,9 @@ final class TranscriptTableController: NSViewController, NSTableViewDataSource, 
     var selfSenderIDs: Set<String> = []
     /// Try Again / Delete for undelivered bubbles.
     var sendActions: SendActions = .none
+    var linkPreviews: LinkPreviewStore?
+    /// Voice-message transcripts drawn under their waveforms (part of each row's layout).
+    var voiceTranscripts: VoiceTranscriptStore?
     /// Reply, tapbacks, reaction details.
     var interactions: MessageInteractions = .none
     /// Show the message overlay (right-click / Control-click / Force Touch, double-click, a
@@ -193,7 +197,7 @@ final class TranscriptTableController: NSViewController, NSTableViewDataSource, 
 
     /// Show `newRows`, keeping the viewport where it was (see the type's notes).
     func apply(_ newRows: [TranscriptRow]) {
-        let newContexts = Self.contexts(for: newRows, isGroup: isGroup, metrics: metrics)
+        let newContexts = Self.contexts(for: newRows, isGroup: isGroup, metrics: metrics, voice: voiceDisplays)
         guard newRows != rows || newContexts != contexts else { return }
         // The width may have changed in the same pass (before viewDidLayout saw it): every row
         // measured at the old width is stale, not just the inserted and changed ones.
@@ -249,22 +253,32 @@ final class TranscriptTableController: NSViewController, NSTableViewDataSource, 
         viewportChanged()
     }
 
-    static func contexts(for rows: [TranscriptRow], isGroup: Bool, metrics: BubbleMetrics) -> [TranscriptRowContext] {
+    static func contexts(for rows: [TranscriptRow], isGroup: Bool, metrics: BubbleMetrics,
+                         voice: (CommsMessage) -> [String: VoiceTranscriptDisplay] = { _ in [:] }) -> [TranscriptRowContext] {
         let receipt = Receipt.forLast(rows, isGroup: isGroup)
         return rows.indices.map { i in
-            TranscriptRowContext(
+            var voiceDisplays: [String: VoiceTranscriptDisplay] = [:]
+            if case .message(let m, _, _, _) = rows[i], !m.attachments.isEmpty { voiceDisplays = voice(m) }
+            return TranscriptRowContext(
                 isGroup: isGroup,
                 spacingAbove: TranscriptRowView.spacingAbove(rows[i], after: i > 0 ? rows[i - 1] : nil, metrics: metrics),
-                receipt: receipt?.id == rows[i].id ? receipt?.receipt : nil
+                receipt: receipt?.id == rows[i].id ? receipt?.receipt : nil,
+                voice: voiceDisplays
             )
         }
+    }
+
+    /// The transcripts each message row draws (nothing without a store).
+    private var voiceDisplays: (CommsMessage) -> [String: VoiceTranscriptDisplay] {
+        guard let store = voiceTranscripts else { return { _ in [:] } }
+        return { store.displays(for: $0) }
     }
 
     /// Re-lay out every row (the group flag, metrics or loader changed).
     func reloadAll() {
         let anchors = captureAnchors()
         let wasAtBottom = distanceFromBottom <= 2
-        contexts = Self.contexts(for: rows, isGroup: isGroup, metrics: metrics)
+        contexts = Self.contexts(for: rows, isGroup: isGroup, metrics: metrics, voice: voiceDisplays)
         guard !rows.isEmpty else { return }
         heights.removeAll()
         tableView.reloadData()
@@ -611,6 +625,7 @@ final class TranscriptTableController: NSViewController, NSTableViewDataSource, 
                 .environment(\.mediaLoader, mediaLoader)
                 .environment(\.selfSenderIDs, selfSenderIDs)
                 .environment(\.sendActions, sendActions)
+                .environment(\.linkPreviews, linkPreviews)
                 .environment(\.messageInteractions, interactions)
                 .environment(\.bubbleContentReporter, { [weak self] id, frame in self?.bubbleFrames[id] = frame })
                 .environment(\.messageOverlayPresenter, { [weak self] id, mode in self?.presentOverlay(messageID: id, mode: mode) })

@@ -48,7 +48,10 @@ final class DemoBackendTests: XCTestCase {
         let previews = all.compactMap(\.lastMessage?.text)
         XCTAssertTrue(previews.contains("Priya: 📷 Photo"), "group photo preview")
         XCTAssertTrue(previews.contains("Lena loved “Sending the itinerary no…”"), "tapback phrasing")
-        XCTAssertTrue(previews.contains("Voice message 0:42"))
+        XCTAssertTrue(previews.contains("Voice message 0:10"))
+        let (voice, _) = try await backend.playableAudio(token: "demo-voice")
+        XCTAssertEqual(String(decoding: voice.dropFirst(4).prefix(4), as: UTF8.self), "ftyp",
+                       "the demo voice note is real audio (an MPEG-4 file), so it plays and transcribes")
         let (data, _) = try await backend.media(token: "demo-avatar-maya")
         XCTAssertNotEqual(data, FixtureMessages.placeholderPNG, "photo avatars are generated pictures")
     }

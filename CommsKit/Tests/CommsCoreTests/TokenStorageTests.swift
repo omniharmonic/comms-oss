@@ -1,5 +1,6 @@
-import CommsCore
+@testable import CommsCore
 import PrismAuth
+import Security
 import XCTest
 
 final class TokenStorageTests: XCTestCase {
@@ -8,17 +9,90 @@ final class TokenStorageTests: XCTestCase {
     func testKeychainFlavourPerPlatform() throws {
         let store = CommsTokenStorage.keychain()
         #if os(macOS)
-        // The test runner carries no application identifier: the login keychain, no migration
-        // wrapper. (The signed Release app has one → data-protection keychain + migration.)
+        // The Mac stays on the login keychain for now, through the scoped store.
         XCTAssertFalse(CommsTokenStorage.usesDataProtectionKeychain)
-        let k = try XCTUnwrap(store as? KeychainTokenStore)
-        XCTAssertFalse(k.useDataProtectionKeychain)
+        let k = try XCTUnwrap(store as? MacKeychainTokenStore)
+        XCTAssertFalse(k.dataProtection)
+        XCTAssertEqual(k.service, "com.example.comms")
         #else
         let k = try XCTUnwrap(store as? KeychainTokenStore)
         XCTAssertTrue(k.useDataProtectionKeychain)
-        #endif
         XCTAssertEqual(k.service, "com.example.comms")
         XCTAssertNil(k.accessGroup)
+        #endif
+    }
+
+    #if os(macOS)
+    /// Root cause of the 0.3.0 / 0.3.1 lost sign-ins: a query without
+    /// `kSecUseDataProtectionKeychain` searches (and deletes from) both keychains. Both scoped
+    /// stores must always say which keychain they mean.
+    func testMacStoresAlwaysNameTheirKeychain() {
+        let login = MacKeychainTokenStore(service: "s", dataProtection: false).baseQuery(origin)
+        let modern = MacKeychainTokenStore(service: "s", dataProtection: true).baseQuery(origin)
+        XCTAssertEqual(login[kSecUseDataProtectionKeychain as String] as? Bool, false, "absent would also match data-protection items")
+        XCTAssertEqual(modern[kSecUseDataProtectionKeychain as String] as? Bool, true)
+        XCTAssertEqual(login[kSecAttrSynchronizable as String] as? Bool, false)
+    }
+    #endif
+
+    /// Two keychain stores whose `legacy` removal also reaches the primary item — what an
+    /// unscoped login-keychain query does on macOS. 0.3.0 returned nil here (silent sign-out).
+    final class OverlappingStores: @unchecked Sendable {
+        let lock = NSLock()
+        var primaryItems: [ServerOrigin: String] = [:]
+        var legacyItems: [ServerOrigin: String] = [:]
+        struct Primary: TokenStore {
+            let s: OverlappingStores
+            func token(for o: ServerOrigin) throws -> String? { s.lock.withLock { s.primaryItems[o] } }
+            func setToken(_ t: String, for o: ServerOrigin) throws { s.lock.withLock { s.primaryItems[o] = t } }
+            func removeToken(for o: ServerOrigin) throws { s.lock.withLock { s.primaryItems[o] = nil } }
+        }
+        struct Legacy: TokenStore {
+            let s: OverlappingStores
+            func token(for o: ServerOrigin) throws -> String? { s.lock.withLock { s.legacyItems[o] ?? s.primaryItems[o] } }
+            func setToken(_ t: String, for o: ServerOrigin) throws { s.lock.withLock { s.legacyItems[o] = t } }
+            func removeToken(for o: ServerOrigin) throws { s.lock.withLock { s.legacyItems[o] = nil; s.primaryItems[o] = nil } }
+        }
+        var store: MigratingTokenStore { MigratingTokenStore(primary: Primary(s: self), legacy: Legacy(s: self)) }
+    }
+
+    func testASignInSurvivesALegacyRemovalThatReachesTheNewItem() throws {
+        let k = OverlappingStores()
+        try k.store.setToken("pd_new", for: origin)
+        XCTAssertEqual(try k.store.token(for: origin), "pd_new", "the sign-in is kept, not silently dropped")
+        XCTAssertEqual(try k.store.token(for: origin), "pd_new", "and still there on the next read")
+    }
+
+    func testAMigrationSurvivesALegacyRemovalThatReachesTheNewItem() throws {
+        let k = OverlappingStores()
+        k.legacyItems[origin] = "pd_old"
+        XCTAssertEqual(try k.store.token(for: origin), "pd_old")
+        XCTAssertEqual(try k.store.token(for: origin), "pd_old", "not lost on the read after the migration")
+    }
+
+    func testAWriteNeitherKeychainKeepsIsAnErrorNotASilentSignOut() {
+        struct Forgetful: TokenStore {
+            func token(for origin: ServerOrigin) throws -> String? { nil }
+            func setToken(_ token: String, for origin: ServerOrigin) throws {}
+            func removeToken(for origin: ServerOrigin) throws {}
+        }
+        let store = MigratingTokenStore(primary: Forgetful(), legacy: Forgetful())
+        XCTAssertThrowsError(try store.setToken("pd_new", for: origin)) {
+            XCTAssertEqual($0 as? CommsTokenStoreError, .notReadableAfterWrite)
+        }
+    }
+
+    func testAnUnreadablePrimaryWriteFallsBackToTheLegacyKeychain() throws {
+        struct WriteOnly: TokenStore {
+            func token(for origin: ServerOrigin) throws -> String? { nil }
+            func setToken(_ token: String, for origin: ServerOrigin) throws {}
+            func removeToken(for origin: ServerOrigin) throws {}
+        }
+        let legacy = InMemoryTokenStore()
+        let store = MigratingTokenStore(primary: WriteOnly(), legacy: legacy)
+        try store.setToken("pd_new", for: origin)
+        XCTAssertEqual(try legacy.token(for: origin), "pd_new")
+        XCTAssertEqual(try store.token(for: origin), "pd_new")
     }
 
     func testMigrationMovesALegacyTokenOnceAndClearsTheOldItem() throws {

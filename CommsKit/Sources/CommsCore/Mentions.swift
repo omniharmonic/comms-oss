@@ -3,7 +3,7 @@ import Foundation
 
 /// A member the owner picked from the `@` suggestions: shown in the draft as their name (the
 /// "@query" is replaced by it, as Messages does).
-public struct ComposerMention: Sendable, Hashable {
+public struct ComposerMention: Codable, Sendable, Hashable {
     public var userID: String
     public var name: String
     /// Where the name was inserted in the draft (UTF-16), kept current through edits

@@ -14,6 +14,9 @@ public final class NotificationSettingsStore {
     public private(set) var error: String?
     /// The owner's folders (Settings › Notifications › Folders); empty when the server has none.
     public private(set) var folders: [CommsChatFolder] = []
+    /// The server fetches link previews (`capabilities.linkPreviews`) AND knows the setting: the
+    /// "Show link previews" toggle is offered.
+    public var linkPreviewsOffered: Bool { backend.linkPreviewsAvailable && settings.linkPreviews != nil }
     /// The owner's Comms devices and what Apple last answered for each (nil from an older server).
     public private(set) var devices: [CommsPushDevice]?
     /// "Send Test Notification" is on its way.

@@ -11,8 +11,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
-    MARKETING_VERSION: "0.3.6"
-    CURRENT_PROJECT_VERSION: "13"
+    MARKETING_VERSION: "0.4.0"
+    CURRENT_PROJECT_VERSION: "26"
     DEVELOPMENT_TEAM: ""
 targets:
   CommsMac:
@@ -79,7 +79,13 @@ targets:
         LSMinimumSystemVersion: "26.0"
         LSApplicationCategoryType: public.app-category.social-networking
         NSMicrophoneUsageDescription: Comms records audio messages you choose to send.
+        NSSpeechRecognitionUsageDescription: Comms transcribes voice messages on this device when you ask it to.
+        # Plain http to the owner's own transcription server on the local network (Settings ›
+        # Voice Messages › Your Server); everything else stays HTTPS.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         CFBundleURLTypes:
+          # Sign-in's comms://auth/callback and the comms://thread/<id>[/draft/<approval id>] link (CommsLink).
           - CFBundleURLName: Comms authentication
             CFBundleURLSchemes:
               - comms
@@ -150,18 +156,29 @@ targets:
         Debug:
           OTHER_LDFLAGS: $(inherited) $(BUILT_PRODUCTS_DIR)/CommsTestSupport.o
     info:
-      # Merged with the generated keys above. No URL type: ASWebAuthenticationSession hands
-      # the comms://auth/callback redirect straight back to the app, so registering the
-      # scheme would only let other apps' links open Comms.
+      # Merged with the generated keys above. The `comms` URL type is for one link only,
+      # comms://thread/<id>[/draft/<approval id>] (CommsCore/CommsLink.swift: opens that
+      # conversation, with that Omni draft in front, nothing else). Sign-in does not need it: ASWebAuthenticationSession hands the
+      # comms://auth/callback redirect straight back to the app.
       path: CommsiOS/Info.plist
       properties:
         CFBundleDisplayName: Comms
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: Comms links
+            CFBundleURLSchemes:
+              - comms
         ITSAppUsesNonExemptEncryption: false
         NSMicrophoneUsageDescription: Comms records audio messages you choose to send.
         NSCameraUsageDescription: Comms takes the photos and videos you choose to send.
         NSFaceIDUsageDescription: Comms asks for Face ID before it sends a reply Omni drafted for you.
+        NSSpeechRecognitionUsageDescription: Comms transcribes voice messages on this device when you ask it to.
+        NSLocalNetworkUsageDescription: Comms sends voice messages to your own transcription server on this network, when you choose one.
+        # Plain http to the owner's own transcription server on the local network (Settings ›
+        # Voice Messages › Your Server); everything else stays HTTPS.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
   CommsiOSUITests:
     # Launches CommsiOS in demo mode on a simulator; screenshots go to design/refs/live/ios-*.png.
     type: bundle.ui-testing

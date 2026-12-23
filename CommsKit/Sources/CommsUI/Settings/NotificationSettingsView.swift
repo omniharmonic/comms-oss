@@ -59,12 +59,45 @@ public struct NotificationSettingsView: View {
             }
 
             Section {
-                Toggle("People I Know, Right Away", isOn: binding(\.knownPeopleImmediately))
-                    .accessibilityIdentifier("notify-known-people")
+                // A server that knows "Always notify for people I know" sends the key (nil = older).
+                if store.settings.knownPeopleAlways != nil {
+                    Toggle("Always Notify for People I Know", isOn: Binding(get: { store.settings.knownPeopleAlways ?? true }, set: { v in store.update { $0.knownPeopleAlways = v } }))
+                        .accessibilityIdentifier("notify-known-people-always")
+                }
+                if store.settings.knownPeopleAlways != true {
+                    Toggle("People I Know, Right Away", isOn: binding(\.knownPeopleImmediately))
+                        .accessibilityIdentifier("notify-known-people")
+                }
             } footer: {
-                Text("A direct message from someone in your people notes notifies as it arrives, before Comms has sorted it.")
+                Text(store.settings.knownPeopleAlways == true
+                     ? "A direct message from someone in your people notes always notifies, whatever its tag. Muted and archived conversations stay silent."
+                     : "A direct message from someone in your people notes notifies as it arrives, before Comms has sorted it.")
             }
             .disabled(!store.settings.enabled)
+
+            // Not a notification switch: shown whatever "Allow Notifications" says. Only a server
+            // that knows it sends the key (nil = an older server: no toggle).
+            if store.settings.keepArchived != nil {
+                Section {
+                    Toggle("Keep Chats Archived", isOn: Binding(get: { store.settings.keepArchived ?? true }, set: { v in store.update { $0.keepArchived = v } }))
+                        .accessibilityIdentifier("notify-keep-archived")
+                } footer: {
+                    Text(store.settings.keepArchived ?? true
+                         ? "An archived conversation stays in Archived when someone writes, until you unarchive it. Archived conversations never notify."
+                         : "An archived conversation comes back to the inbox, quietly, when someone writes in it. Archived conversations never notify.")
+                }
+            }
+
+            // Not a notification switch either: what Prism fetches for links in messages. Offered only
+            // when the server has link previews switched on (and knows the setting).
+            if store.linkPreviewsOffered {
+                Section {
+                    Toggle("Show Link Previews", isOn: Binding(get: { store.settings.linkPreviews ?? false }, set: { v in store.update { $0.linkPreviews = v } }))
+                        .accessibilityIdentifier("show-link-previews")
+                } footer: {
+                    Text("Links from people you know show a preview by themselves. Other links show a card you tap first. Prism fetches the page, so the site sees your server, not this device.")
+                }
+            }
 
             Section("Networks") {
                 ForEach(NotificationSettingsStore.networks, id: \.wire) { network in

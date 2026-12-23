@@ -16,6 +16,7 @@
 		29D8F2DC8264D1D0952B19DB /* CommsMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C75E984AD2AAC95CBCDA7A /* CommsMacApp.swift */; };
 		32496CF463B10008920980DF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2040984A077F9F1A47286EF9 /* Assets.xcassets */; };
 		7D9226F50DC17B0B47AFECA9 /* DemoRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = B93D26F7A925F04EA773F941 /* DemoRoot.swift */; };
+		8BA1746F4C4868FACF586499 /* NotificationTapUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B1B6C10A6EB68AB3EB2A12D /* NotificationTapUITests.swift */; };
 		AFDC39CB20D2AE779A7B895B /* CommsMacUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA4A5EDCF5643F1289CEE9A /* CommsMacUITests.swift */; };
 		B27E51626AEDBCA4420D98C1 /* GalleryApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F76FA5BCDC5B3935379101D4 /* GalleryApp.swift */; };
 		B3B68A262AF1BAF34F90BB45 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 69C210C33BC52426A3AFDF0B /* Assets.xcassets */; };
@@ -46,6 +47,7 @@
 		0F4787C3529FE44470C0F9DF /* CommsMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CommsMac.entitlements; sourceTree = "<group>"; };
 		1F43D9B128F3D1C5DA7AE99B /* CommsMacUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CommsMacUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		2040984A077F9F1A47286EF9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		3B1B6C10A6EB68AB3EB2A12D /* NotificationTapUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationTapUITests.swift; sourceTree = "<group>"; };
 		42A8936CFCC7DBABF2580806 /* CommsGallery.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CommsGallery.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		48A73C9E439B284D954E4FFD /* CommsMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CommsMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		69C210C33BC52426A3AFDF0B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -175,6 +177,7 @@
 			isa = PBXGroup;
 			children = (
 				80F5C641132B182292BA4724 /* CommsiOSUITests.swift */,
+				3B1B6C10A6EB68AB3EB2A12D /* NotificationTapUITests.swift */,
 			);
 			path = CommsiOSUITests;
 			sourceTree = "<group>";
@@ -418,6 +421,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				D11CFF0E661D4112ECDD4C46 /* CommsiOSUITests.swift in Sources */,
+				8BA1746F4C4868FACF586499 /* NotificationTapUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -451,7 +455,7 @@
 /* Begin PBXTargetDependency section */
 		51C70C254FF6AA40A67AA2C4 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			productRef = "TEMP_18281BDF-998F-4754-AA1E-D6C7E0BB2FAF" /* CommsTestSupport */;
+			productRef = "TEMP_6FBAC42A-5CFD-4577-8D6F-1C1348E93E22" /* CommsTestSupport */;
 		};
 		B14E252C75457A9E98621C2B /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -465,7 +469,7 @@
 		};
 		EB6948682E3694F1CF3A2E01 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			productRef = "TEMP_E2303BF5-C09C-4694-85A5-FF3F73DD3750" /* CommsTestSupport */;
+			productRef = "TEMP_562CDFF1-75E2-4C90-97C1-ED5A1B5440E1" /* CommsTestSupport */;
 		};
 /* End PBXTargetDependency section */
 
@@ -722,7 +726,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 26;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -737,7 +741,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.3.6;
+				MARKETING_VERSION = 0.4.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -782,7 +786,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 26;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -803,7 +807,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.3.6;
+				MARKETING_VERSION = 0.4.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -910,11 +914,11 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = CommsCore;
 		};
-		"TEMP_18281BDF-998F-4754-AA1E-D6C7E0BB2FAF" /* CommsTestSupport */ = {
+		"TEMP_562CDFF1-75E2-4C90-97C1-ED5A1B5440E1" /* CommsTestSupport */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CommsTestSupport;
 		};
-		"TEMP_E2303BF5-C09C-4694-85A5-FF3F73DD3750" /* CommsTestSupport */ = {
+		"TEMP_6FBAC42A-5CFD-4577-8D6F-1C1348E93E22" /* CommsTestSupport */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = CommsTestSupport;
 		};

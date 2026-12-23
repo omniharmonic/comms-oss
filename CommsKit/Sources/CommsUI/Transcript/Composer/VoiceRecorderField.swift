@@ -71,6 +71,7 @@ struct VoiceRecorderField: View {
                     }
                     .frame(width: sendSize.width, height: sendSize.height)
                     .background(sendBlue.opacity(recorder.isEncoding ? 0.5 : 1), in: .capsule)
+                    .hitTarget(width: sendSize.width, height: sendSize.height)
                 }
                 .buttonStyle(.plain)
                 .disabled(recorder.isEncoding)

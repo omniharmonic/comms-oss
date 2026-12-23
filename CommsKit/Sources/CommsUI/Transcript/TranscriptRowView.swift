@@ -13,6 +13,9 @@ struct TranscriptRowContext: Hashable {
     var receipt: Receipt? = nil
     /// "Now" for the read time (snapshots pin it; nil = the clock).
     var now: Date? = nil
+    /// The row's voice transcripts that draw anything (`VoiceTranscriptStore.displays(for:)`):
+    /// part of the layout key, so a transcript opening re-measures the row.
+    var voice: [String: VoiceTranscriptDisplay] = [:]
 }
 
 /// Messages' delivery caption under the owner's latest message (sprint Task 8): "Sending…",
@@ -204,8 +207,11 @@ struct TranscriptRowView: View {
         VStack(alignment: outgoing ? .trailing : .leading, spacing: 2) {
             HStack(alignment: .center, spacing: 8) {
                 MessageBubble(message: m, position: position, isGroup: context.isGroup)
-                    // Every pending bubble says its state to VoiceOver, not only the newest.
-                    .accessibilityValue(Self.deliveryValue(m))
+                    .environment(\.voiceTranscripts, context.voice)
+                    // Every pending bubble says its state to VoiceOver, not only the newest; then
+                    // a shown voice transcript.
+                    .accessibilityValue([Self.deliveryValue(m), MessageBubble.transcriptAccessibilityValue(context.voice)]
+                        .filter { !$0.isEmpty }.joined(separator: ". "))
                     // Tapbacks, Reply, Copy… (VoiceOver everywhere; menus and popovers on the Mac).
                     .modifier(MessageInteractionModifier(message: m))
                 if failed {

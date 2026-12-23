@@ -133,8 +133,17 @@ enum Snapshot {
     }
 
     #if os(macOS)
+    /// Forces overlay scrollers for this process. With "Show scroll bars: Automatic" macOS picks
+    /// legacy scrollers whenever a mouse is attached (and flips mid-run as devices come and go);
+    /// legacy scrollers reserve ~15 pt of content width, which re-wraps text, re-spaces grids and
+    /// re-measures rows. The references and the exact-width assertions assume overlay scrollers.
+    static func pinOverlayScrollers() {
+        UserDefaults.standard.setVolatileDomain(["AppleShowScrollBars": "WhenScrolling"], forName: UserDefaults.argumentDomain)
+    }
+
     @MainActor
     static func renderHosted<V: View>(_ view: V, width: CGFloat, scheme: ColorScheme) -> CGImage? {
+        pinOverlayScrollers()
         let content = view
             .frame(width: width)
             .environment(\.colorScheme, scheme)

@@ -38,11 +38,11 @@ public struct PhoneMainView: View {
     /// - Parameters:
     ///   - detailsAccessory: extra content at the top of Details for a thread (DEBUG demo only).
     ///   - onSignOut: offered in the list's Edit menu.
-    public init(backend: any ChatBackend, presence: any OwnerPresence = DeviceOwnerPresence(), detailsAccessory: ((String) -> AnyView)? = nil, onSignOut: (() -> Void)? = nil) {
+    public init(backend: any ChatBackend, presence: any OwnerPresence = DeviceOwnerPresence(), drafts: DraftStore? = nil, listCache: ThreadListCache? = nil, detailsAccessory: ((String) -> AnyView)? = nil, onSignOut: (() -> Void)? = nil) {
         self.backend = backend
         self.detailsAccessory = detailsAccessory
         self.onSignOut = onSignOut
-        _model = State(initialValue: MainWindowModel(backend: backend, presence: presence))
+        _model = State(initialValue: MainWindowModel(backend: backend, presence: presence, drafts: drafts, listCache: listCache))
     }
 
     private var openThreadID: String? { sizeClass == .regular ? selection : path.last }
@@ -97,6 +97,14 @@ public struct PhoneMainView: View {
                     NotificationSettingsView(store: notificationSettings, devicePermission: push.permissionGranted)
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                NavigationLink {
+                                    VoiceMessageSettingsView()
+                                } label: {
+                                    Label("Voice Messages", systemImage: "waveform")
+                                }
+                                .accessibilityIdentifier("voice-settings")
+                            }
                             ToolbarItem(placement: .confirmationAction) {
                                 Button("Done") { self.notificationSettings = nil }
                                     .accessibilityIdentifier("notify-done")
@@ -111,14 +119,25 @@ public struct PhoneMainView: View {
         .onChange(of: push.pendingThreadID, initial: true) { _, id in
             guard let id else { return }
             push.pendingThreadID = nil
-            compose = nil
-            notificationSettings = nil
-            if sizeClass == .regular { selection = id } else { path = [id] }
+            // "Open in Comms" on an Omni draft card: that conversation shows the draft in front.
+            if let draft = push.pendingDraftID { push.pendingDraftID = nil; model.omni.focus(draft: draft, in: id) }
+            // A notification opens over anything (Details, Compose, Settings): closed first.
+            navigator.open(id)
         }
+        // Back in front: drafts decided in the Omni app meanwhile leave Needs You and the transcript.
+        .onChange(of: model.store.appActive, initial: true) { _, active in model.omni.setActive(active) }
         .onChange(of: model.store.attentionUnread) { _, n in
             UNUserNotificationCenter.current().setBadgeCount(n)
         }
-        .onChange(of: scenePhase, initial: true) { _, phase in model.store.appActive = phase == .active }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            model.store.appActive = phase == .active
+            // Leaving the app (it may be closed without another word): drafts are on disk first.
+            if phase != .active {
+                model.drafts.flush()
+                model.store.remember()
+            }
+        }
+        .environment(\.draftStore, model.drafts)
         .environment(\.avatarLoader, model.avatars)
         .environment(\.omniStore, model.omni)
         .environment(\.mediaLoader, model.media)

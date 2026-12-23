@@ -108,3 +108,79 @@ final class OmniReviewSnapshotTests: XCTestCase {
                               named: "composerAtOmniWithoutOmni", width: 460)
     }
 }
+
+/// Omni media in Comms: a draft that carries a picture or a video, its review sheet, and Omni's
+/// note with pictures. Media comes from `MediaLoader.placeholder` (synthetic art).
+@MainActor
+final class OmniMediaSnapshotTests: XCTestCase {
+    static let picture = CommsMedia(kind: "image", token: "tok_pic", mime: "image/png", w: 1024, h: 768, size: 210_000)
+    static let video = CommsMedia(kind: "video", token: "tok_vid", mime: "video/mp4", w: 1280, h: 720, durationMs: 12_000, size: 4_200_000)
+
+    private func media<V: View>(_ v: V) -> some View {
+        v.environment(\.mediaLoader, .placeholder).environment(\.bubbleMetrics, .mac)
+    }
+
+    func testDraftBubbleWithPictureAndCaption() {
+        Snapshot.assertHosted(media(OmniDraftBubble(text: "The trail at sunset 🌄", media: Self.picture, network: .whatsapp).padding(.vertical, 12)),
+                              named: "omniMediaDraftBubble", width: OmniSnapshotTests.width)
+    }
+
+    /// A video without a poster frame: a plain tile with the play button, its type and size.
+    func testDraftBubbleVideoTile() {
+        Snapshot.assertHosted(media(OmniDraftBubble(text: "", media: Self.video, network: .whatsapp).padding(.vertical, 12)),
+                              named: "omniVideoDraftBubble", width: OmniSnapshotTests.width)
+    }
+
+    /// The review sheet at the Mac sheet's width: the picture above the caption.
+    func testDraftReviewWithPicture() {
+        Snapshot.assertHosted(media(DraftReview(text: "The trail at sunset 🌄", media: Self.picture, hasMedia: true, recipient: "Alex", network: .whatsapp,
+                                                embedded: false, onRefine: { _ in })),
+                              named: "omniMediaDraftReview", width: 480)
+    }
+
+    func testNoteCardWithTwoPictures() {
+        let second = CommsMedia(kind: "image", token: "tok_pic2", mime: "image/jpeg", w: 800, h: 800, size: 90_000)
+        Snapshot.assertHosted(media(OmniNoteCard(title: "Omni", text: "I made two versions: a wide one and a square one.", media: [Self.picture, second]).padding(.vertical, 12)),
+                              named: "omniNoteWithPictures", width: OmniSnapshotTests.width)
+    }
+
+    /// A picture draft: approvable once the picture has loaded (an empty caption needs no reading);
+    /// never while its picture is unknown.
+    func testMediaGateForApproval() {
+        XCTAssertTrue(DraftReview.mediaGate(hasMedia: true, media: Self.picture, loaded: true))
+        XCTAssertFalse(DraftReview.mediaGate(hasMedia: true, media: Self.picture, loaded: false))
+        XCTAssertFalse(DraftReview.mediaGate(hasMedia: true, media: nil, loaded: true), "no picture to look at")
+        XCTAssertTrue(DraftReview.mediaGate(hasMedia: false, media: nil, loaded: false), "a text draft has no picture to wait for")
+        XCTAssertTrue(DraftReview.captionGate(text: "", hasMedia: true, problem: nil, read: false), "no caption to read")
+        XCTAssertFalse(DraftReview.captionGate(text: "Look", hasMedia: true, problem: nil, read: false), "the caption must be read")
+        XCTAssertFalse(DraftReview.captionGate(text: "", hasMedia: false, problem: "The draft is empty.", read: true))
+    }
+
+    /// A media draft whose picture or video is no longer listed (file gone): no endless spinner,
+    /// a plain "no longer available" line, and Approve stays disabled (`mediaGate`).
+    func testMediaStatusWhenTheFileIsGone() {
+        XCTAssertEqual(DraftReview.mediaStatus(media: nil, isVideo: false, failed: false), "This picture is no longer available. Discard this draft.")
+        XCTAssertEqual(DraftReview.mediaStatus(media: nil, isVideo: true, failed: false), "This video is no longer available. Discard this draft.")
+        XCTAssertEqual(DraftReview.mediaStatus(media: Self.picture, isVideo: false, failed: false), "Loading the picture…")
+        XCTAssertEqual(DraftReview.mediaStatus(media: Self.video, isVideo: false, failed: false), "Loading the video…")
+        XCTAssertEqual(DraftReview.mediaStatus(media: Self.video, isVideo: false, failed: true), "Couldn't load the video. Close and try again.")
+        XCTAssertEqual(DraftReview.mediaStatus(media: Self.picture, isVideo: false, failed: true), "Couldn't load the picture. Close and try again.")
+        XCTAssertFalse(DraftReview.mediaGate(hasMedia: true, media: nil, loaded: false))
+    }
+
+    func testDraftReviewPictureGone() {
+        Snapshot.assertHosted(media(DraftReview(text: "The trail at sunset 🌄", hasMedia: true, recipient: "Alex", network: .whatsapp,
+                                                embedded: false, onRefine: { _ in })),
+                              named: "omniMediaDraftReviewPictureGone", width: 480)
+    }
+
+    func testDraftReviewVideoGone() {
+        Snapshot.assertHosted(media(DraftReview(text: "", hasMedia: true, isVideo: true, recipient: "Alex", network: .whatsapp,
+                                                embedded: false, onRefine: { _ in })),
+                              named: "omniMediaDraftReviewVideoGone", width: 480)
+    }
+
+    func testVideoDetailShowsTypeAndSize() {
+        XCTAssertEqual(OmniMediaView.detail(Self.video), "MP4 video · 0:12 · 4.2 MB")
+    }
+}

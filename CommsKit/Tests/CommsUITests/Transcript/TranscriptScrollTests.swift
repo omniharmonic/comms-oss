@@ -17,6 +17,7 @@ final class TranscriptScrollTests: XCTestCase {
     }
 
     private func host(width: CGFloat = 480, height: CGFloat = 800) -> TranscriptTableController {
+        Snapshot.pinOverlayScrollers() // legacy scrollers would shave 15-17 pt off the content width
         let c = TranscriptTableController()
         c.mediaLoader = .placeholder
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled, .resizable], backing: .buffered, defer: false)

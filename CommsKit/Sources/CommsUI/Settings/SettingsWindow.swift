@@ -2,7 +2,7 @@
 import CommsCore
 import SwiftUI
 
-/// The Mac app's Settings window (Comms › Settings…, ⌘,): Notifications. It follows the
+/// The Mac app's Settings window (Comms › Settings…, ⌘,): Notifications, Voice Messages. It follows the
 /// signed-in window's backend; signed out, it says so.
 public struct CommsSettingsWindow: View {
     private let push = CommsPushCenter.shared
@@ -23,6 +23,10 @@ public struct CommsSettingsWindow: View {
                     }
                 }
                 .frame(width: 500, height: 620)
+            }
+            Tab("Voice Messages", systemImage: "waveform") {
+                VoiceMessageSettingsView()
+                    .frame(width: 500, height: 620)
             }
         }
         .onChange(of: push.backendGeneration, initial: true) { _, g in

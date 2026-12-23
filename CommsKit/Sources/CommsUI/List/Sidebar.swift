@@ -130,6 +130,11 @@ public struct Sidebar: View {
         TimelineView(.everyMinute) { context in
             ScrollView {
                 FilterSummaryBar(filter: $store.filter)
+                if let error = store.error, !(store.threads.isEmpty && store.pinned.isEmpty), fullSearch == nil, store.searchResults == nil {
+                    // Rows from before stay; what went wrong is said where it is seen.
+                    SourceErrorBanner(message: error) { await store.load() }
+                        .padding(.vertical, 6)
+                }
                 if let search = fullSearch {
                     SearchResultsView(search: search, conversations: store.searchResults ?? [], now: context.date, open: { selection = $0 })
                 } else if let results = store.searchResults {
@@ -246,25 +251,41 @@ public struct Sidebar: View {
 
     @ViewBuilder private func searchFooter(_ results: [CommsThread]) -> some View {
         if store.isSearchingServer || store.searchHasMore {
-            ProgressView().controlSize(.small).padding(results.isEmpty ? 24 : 12)
+            QuietProgress().padding(results.isEmpty ? 24 : 12)
                 .accessibilityLabel("Searching")
         } else if results.isEmpty {
-            Text("No Results").font(.callout).foregroundStyle(.secondary).padding(24)
+            ContentUnavailableView.search(text: store.searchText)
                 .accessibilityIdentifier("search-no-results")
         }
     }
 
     @ViewBuilder private var footer: some View {
         if let error = store.error {
-            VStack(spacing: 8) {
-                Text(error).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("Try Again") { Task { await store.load() } }
+            if store.threads.isEmpty, store.pinned.isEmpty {
+                ContentUnavailableView {
+                    Label("Can't Load Conversations", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Try Again") { Task { await store.load() } }
+                }
             }
-            .padding(24)
+        } else if !store.hasLoaded, store.threads.isEmpty, store.pinned.isEmpty {
+            ThreadListPlaceholder()
         } else if store.isLoading, store.threads.isEmpty, store.pinned.isEmpty {
-            ProgressView().controlSize(.small).padding(24)
+            QuietProgress().padding(24)
         } else if store.threads.isEmpty, store.pinned.isEmpty {
-            Text("No Conversations").font(.callout).foregroundStyle(.secondary).padding(24)
+            if store.filter.isFiltering {
+                ContentUnavailableView {
+                    Label("No Matches", systemImage: "line.3.horizontal.decrease")
+                } description: {
+                    Text("No conversation here matches the filter.")
+                } actions: {
+                    Button("Clear Filter") { withAnimation(.snappy) { store.filter.clearFilters() } }
+                }
+            } else {
+                ContentUnavailableView("No Conversations", systemImage: "bubble.left.and.bubble.right")
+            }
         } else if store.hasMore {
             ProgressView().controlSize(.small).padding(12)
         }
@@ -283,6 +304,22 @@ public struct Sidebar: View {
         selection = ids[next]
         return .handled
     }
+}
+
+/// A tap on a row. On iPhone and iPad the row greys under the finger, as every system list does.
+private struct RowTap: ViewModifier {
+    let action: () -> Void
+
+    #if os(iOS)
+    private struct Style: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.background(configuration.isPressed ? Color(uiColor: .systemGray5) : .clear)
+        }
+    }
+    func body(content: Content) -> some View { Button(action: action) { content }.buttonStyle(Style()) }
+    #else
+    func body(content: Content) -> some View { content.onTapGesture(perform: action) }
+    #endif
 }
 
 /// The list body without scrolling (rendered directly by snapshots and the design comparison).
@@ -327,7 +364,7 @@ struct SidebarContent: View {
                             if showsSeparator(after: i) { separator }
                         }
                         .contentShape(Rectangle())
-                        .onTapGesture { tap(t.id) }
+                        .modifier(RowTap { tap(t.id) })
                         .accessibilityAction { tap(t.id) }
                         .accessibilityAddTraits(selecting && selected.contains(t.id) ? .isSelected : [])
                         // The row's id before RowActions: the swipe's buttons keep their own ids.

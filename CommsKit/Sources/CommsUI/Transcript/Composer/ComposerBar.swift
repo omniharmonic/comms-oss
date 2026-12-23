@@ -47,6 +47,9 @@ public struct ComposerBar: View {
     let placeholderOverride: String?
     /// The composer went from empty to holding text / attachments (true) or back (false).
     let onComposingChange: (@MainActor (Bool) -> Void)?
+    /// Every change to what is written (text, attachments, mentions), so it is kept as a draft.
+    /// With it, unsent attachments belong to the draft and outlive this view.
+    let onDraftChange: (@MainActor (String, [OutgoingAttachment], [ComposerMention]) -> Void)?
     let onSend: @MainActor (String, [OutgoingAttachment], [ComposerMention]) -> Void
 
     @State private var draft: String
@@ -67,6 +70,8 @@ public struct ComposerBar: View {
     @State private var paste = ComposerPasteMonitor()
     #endif
     @FocusState private var focused: Bool
+    /// The text size chosen in Settings (Dynamic Type; always 1 on the Mac).
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var scheme
     @Environment(\.simulatedVoiceRecorder) private var simulatedRecorder
@@ -86,6 +91,7 @@ public struct ComposerBar: View {
         omniThreadID: String? = nil,
         draft: String = "",
         attachments: [OutgoingAttachment] = [],
+        mentions: [ComposerMention] = [],
         recorder: VoiceRecorder? = nil,
         channelChoices: [CommsChannelRef] = [],
         selectedChannel: CommsChannelRef? = nil,
@@ -93,6 +99,7 @@ public struct ComposerBar: View {
         mentionCandidates: (@MainActor (String) -> [CommsMember])? = nil,
         placeholder: String? = nil,
         onComposingChange: (@MainActor (Bool) -> Void)? = nil,
+        onDraftChange: (@MainActor (String, [OutgoingAttachment], [ComposerMention]) -> Void)? = nil,
         onSend: @escaping @MainActor (String, [OutgoingAttachment], [ComposerMention]) -> Void = { _, _, _ in }
     ) {
         self.network = network
@@ -108,13 +115,16 @@ public struct ComposerBar: View {
         self.omniThreadID = omniThreadID
         self.placeholderOverride = placeholder
         self.onComposingChange = onComposingChange
+        self.onDraftChange = onDraftChange
         self.onSend = onSend
+        _mentionPicks = State(initialValue: mentions)
         _draft = State(initialValue: draft)
         _trackedDraft = State(initialValue: draft)
         _attachments = State(initialValue: attachments)
         _recorder = State(initialValue: recorder)
     }
 
+    static let sendSize = ControlMetrics.send
     #if os(macOS)
     // Mac Messages (guide macos26-guide-window-sidebar-transcript.png at ≈ 0.81 px/pt, and the
     // owner's description): "+" glass circle, capsule field with the waveform, and a separate
@@ -123,7 +133,6 @@ public struct ComposerBar: View {
     static let fieldHeight: CGFloat = 28
     static let gap: CGFloat = 8
     static let textInset: CGFloat = 12
-    static let sendSize = CGSize(width: 28, height: 20)
     static let fontSize: CGFloat = 13
     static let lineHeight: CGFloat = 16
     static let glyphSize: CGFloat = 13
@@ -137,7 +146,6 @@ public struct ComposerBar: View {
     static let fieldHeight: CGFloat = 40.33
     static let gap: CGFloat = 12
     static let textInset: CGFloat = 16 // placeholder ink at x 97.3 (field at 80)
-    static let sendSize = CGSize(width: 38, height: 28)
     static let fontSize: CGFloat = 17
     static let lineHeight: CGFloat = 22
     static let glyphSize: CGFloat = 17
@@ -211,7 +219,12 @@ public struct ComposerBar: View {
             .onChange(of: draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty, initial: true) { _, empty in
                 onComposingChange?(!empty)
             }
+            .onChange(of: draft) { saveDraft() }
+            .onChange(of: attachments.map(\.id)) { saveDraft() }
+            .onChange(of: mentionPicks) { saveDraft() }
     }
+
+    private func saveDraft() { onDraftChange?(draft, attachments, mentionPicks) }
 
     @ViewBuilder private var content: some View {
         let found = suggestions
@@ -293,11 +306,12 @@ public struct ComposerBar: View {
                 .hidden()
                 .accessibilityHidden(true)
         }
-        .onChange(of: omniThreadID.flatMap { omni?.composerInsert[$0] }) { _, text in
+        .onChange(of: omniThreadID.flatMap { omni?.composerInsert[$0] }, initial: true) { _, text in
             // Edit on an Omni draft: its text becomes the owner's own message to send.
             guard let text, let id = omniThreadID else { return }
             omni?.composerInsert[id] = nil
-            draft = text
+            // Something already written here is kept above it, never replaced.
+            draft = hasText && !omniActive && !omniBlocked ? draft + "\n\n" + text : text
             focused = true
         }
         .onChange(of: omniModeOn) { _, on in if on { focused = true } }
@@ -361,10 +375,12 @@ public struct ComposerBar: View {
             if phase == .background { recorder?.suspend() }
         }
         .onDisappear {
-            // Another conversation, sign-out or quit: nothing unsent outlives the composer.
+            // Another conversation, sign-out or quit: a recording in progress ends here; text and
+            // attachments live on in the draft.
             // (Not while the full-screen camera merely covers it.)
             guard !showsCamera else { return }
             recorder?.discard()
+            guard onDraftChange == nil else { return }
             for a in attachments { a.deleteFile() }
         }
     }
@@ -397,7 +413,7 @@ public struct ComposerBar: View {
                 .font(.system(size: Self.glyphSize + 2, weight: .medium))
                 .foregroundStyle((canSend && canAttach) || omniAvailable ? .primary : .tertiary)
                 .frame(width: Self.plusSize, height: Self.plusSize)
-                .contentShape(.circle)
+                .hitTarget(width: Self.plusSize, height: Self.plusSize)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -445,14 +461,7 @@ public struct ComposerBar: View {
                 }
                 field
                 if omniActive, hasContent {
-                    Button(action: submit) {
-                        Image(systemName: OmniStyle.sparkle)
-                            .font(.system(size: Self.glyphSize - 2, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: Self.sendSize.width, height: Self.sendSize.height)
-                            .background(OmniStyle.tint, in: .capsule)
-                    }
-                    .buttonStyle(.plain)
+                    SendCapsule(systemImage: OmniStyle.sparkle, tint: OmniStyle.tint, action: submit)
                     .padding(.bottom, (Self.fieldHeight - Self.sendSize.height) / 2)
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
                     .accessibilityLabel("Ask Omni")
@@ -465,21 +474,14 @@ public struct ComposerBar: View {
                             .font(.system(size: Self.glyphSize, weight: .medium))
                             .foregroundStyle(.secondary)
                             .frame(height: Self.fieldHeight)
-                            .contentShape(.rect)
+                            .hitTarget(width: Self.glyphSize, height: Self.fieldHeight)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .accessibilityLabel("Record audio")
                     .accessibilityIdentifier("composer-record")
                 }
                 if hasContent, !omniActive, !omniBlocked {
-                    Button(action: submit) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: Self.glyphSize - 2, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: Self.sendSize.width, height: Self.sendSize.height)
-                            .background(sendBlue, in: .capsule)
-                    }
-                    .buttonStyle(.plain)
+                    SendCapsule(tint: sendBlue, action: submit)
                     .padding(.bottom, (Self.fieldHeight - Self.sendSize.height) / 2)
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
                     .accessibilityLabel("Send")
@@ -546,7 +548,7 @@ public struct ComposerBar: View {
 
     private var field: some View {
         TextField(omniModeOn ? "Ask Omni…" : placeholderText, text: $draft, axis: .vertical)
-            .font(.system(size: Self.fontSize))
+            .font(.system(size: Self.fontSize * textScale))
             .textFieldStyle(.plain)
             .lineLimit(1...6)
             .focused($focused)
@@ -564,7 +566,13 @@ public struct ComposerBar: View {
                     // Always handled, so the field never gets a stray newline after the submit.
                     if omniActive { submitToOmni() } else { submit() }
                     return .handled
-                case .newline, .passThrough:
+                case .newline:
+                    // Shift-Return (and Option-Return): the line break goes in HERE, during the key
+                    // press, exactly as Option-Return does natively. Left to the field, Shift-Return
+                    // became the field's submit, and the `onSubmit` fallback below could no longer
+                    // see it as a Return key-down, so it did nothing (owner report 2026-12-10).
+                    return ComposerKeyboard.insertNewlineAtCaret() ? .handled : .ignored
+                case .passThrough:
                     return .ignored
                 }
             }
@@ -757,7 +765,7 @@ struct CircleGlyphButton: View {
                 .font(.system(size: glyph + 2, weight: .medium))
                 .foregroundStyle(secondary ? .secondary : .primary)
                 .frame(width: size, height: size)
-                .contentShape(.circle)
+                .hitTarget(width: size, height: size)
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .circle)
@@ -806,9 +814,13 @@ enum ComposerKeyboard {
         return e.keyCode == 36 || e.keyCode == 76
     }
 
-    /// A line break at the caret (not at the end of the draft).
-    @MainActor static func insertNewlineAtCaret() {
-        (NSApp.keyWindow?.firstResponder as? NSTextView)?.insertNewlineIgnoringFieldEditor(nil)
+    /// A line break at the caret (not at the end of the draft). False = no text view had focus,
+    /// so nothing was inserted.
+    @discardableResult
+    @MainActor static func insertNewlineAtCaret() -> Bool {
+        guard let view = NSApp.keyWindow?.firstResponder as? NSTextView else { return false }
+        view.insertNewlineIgnoringFieldEditor(nil)
+        return true
     }
 }
 #endif

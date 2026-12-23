@@ -16,6 +16,7 @@ import UserNotifications
 /// created the list store in `onAppear` of an empty `Group` launched to a blank window.
 public struct MainWindow: View {
     private let backend: any ChatBackend
+    private let listCache: ThreadListCache?
     /// Told the selected conversation (demo mode aims its simulated events at it).
     private let onSelectionChange: (String?) -> Void
     @State private var model: MainWindowModel
@@ -28,10 +29,11 @@ public struct MainWindow: View {
     /// Sidebar (240) + a usable transcript column; tall enough for header, rows and composer.
     public static let minSize = CGSize(width: 760, height: 520)
 
-    public init(backend: any ChatBackend, presence: any OwnerPresence = DeviceOwnerPresence(), onSelectionChange: @escaping (String?) -> Void = { _ in }) {
+    public init(backend: any ChatBackend, presence: any OwnerPresence = DeviceOwnerPresence(), drafts: DraftStore? = nil, listCache: ThreadListCache? = nil, onSelectionChange: @escaping (String?) -> Void = { _ in }) {
         self.backend = backend
+        self.listCache = listCache
         self.onSelectionChange = onSelectionChange
-        _model = State(initialValue: MainWindowModel(backend: backend, presence: presence))
+        _model = State(initialValue: MainWindowModel(backend: backend, presence: presence, drafts: drafts, listCache: listCache))
     }
 
     public var body: some View {
@@ -59,6 +61,13 @@ public struct MainWindow: View {
         .frame(minWidth: Self.minSize.width, minHeight: Self.minSize.height)
         .environment(\.avatarLoader, model.avatars)
         .environment(\.omniStore, model.omni)
+        .environment(\.draftStore, model.drafts)
+        // Quitting: the last words typed are on disk before the app is gone.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            model.drafts.flush()
+            model.store.remember()
+            listCache?.flush()
+        }
         .environment(\.mediaLoader, model.media)
         .environment(\.mediaFetcher, MediaFetcher(backend: backend))
         .environment(\.peopleDirectory, PeopleDirectory { [backend] id in try await backend.person(id: id) })
@@ -84,9 +93,13 @@ public struct MainWindow: View {
         .onChange(of: push.pendingThreadID, initial: true) { _, id in
             guard let id else { return }
             push.pendingThreadID = nil
+            // "Open in Comms" on an Omni draft card: that conversation shows the draft in front.
+            if let draft = push.pendingDraftID { push.pendingDraftID = nil; model.omni.focus(draft: draft, in: id) }
             compose = nil
             selection = id
         }
+        // Back in front: drafts decided in the Omni app meanwhile leave Needs You and the transcript.
+        .onChange(of: model.store.appActive, initial: true) { _, active in model.omni.setActive(active) }
         .onChange(of: store.attentionUnread) { _, n in
             // Only inside the app bundle (a hosted test window has none: the center would throw).
             guard Bundle.main.bundleURL.pathExtension == "app" else { return }
@@ -101,7 +114,11 @@ public struct MainWindow: View {
                 try? await Task.sleep(for: .seconds(10))
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in store.appActive = false }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            store.appActive = false
+            model.drafts.flush()
+            store.remember()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             updatePresence()
             // People to Tidy as other devices left it (owner-testing round 4).

@@ -11,6 +11,10 @@ import PrismTransport
 /// Telegram / Signal voice notes are Ogg/Opus, which AVFoundation cannot decode, so the server
 /// transcodes them to AAC (owner-testing round 4: "I can't play voice messages anywhere").
 ///
+/// Speed: 1×, 1.25×, 1.5×, 2× (the pill on the playing bubble), remembered on this device
+/// (`VoiceMessagePreferences`) and applied to every message after it. AVAudioPlayer time-stretches,
+/// so voices keep their pitch.
+///
 /// Bubbles live in AppKit / UIKit cells that do not inherit the SwiftUI environment, so this is a
 /// shared object; `.mediaViewer()` (on the transcript) hands it the signed-in backend's fetcher and
 /// shows its error alert.
@@ -28,6 +32,8 @@ public final class VoicePlayer {
     public private(set) var remaining: TimeInterval?
     /// Why the last message could not be played (the transcript shows an alert); nil = fine.
     public var failure: String?
+    /// The speed every message plays at (the remembered setting).
+    public var speed: PlaybackSpeed { preferences.settings.playbackSpeed }
 
     /// Set by `.mediaViewer()`: the playable-audio fetch of the signed-in backend.
     @ObservationIgnored public var fetcher: MediaFetcher = .none
@@ -36,8 +42,24 @@ public final class VoicePlayer {
     @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var fileURL: URL?
     @ObservationIgnored private var delegate: Delegate?
+    @ObservationIgnored private let preferences: VoiceMessagePreferences
 
-    init() {}
+    init(preferences: VoiceMessagePreferences = .shared) {
+        self.preferences = preferences
+    }
+
+    /// The speed pill: 1× → 1.25× → 1.5× → 2× → 1×, at once on what plays and remembered.
+    public func cycleSpeed() {
+        setSpeed(speed.next)
+    }
+
+    public func setSpeed(_ s: PlaybackSpeed) {
+        preferences.settings.playbackSpeed = s
+        player?.rate = Float(s.rawValue)
+    }
+
+    /// The rate the audio is playing at now (tests).
+    var playerRate: Float? { player?.rate }
 
     public func isCurrent(_ a: CommsAttachment) -> Bool { a.mediaToken != nil && a.mediaToken == currentToken }
 
@@ -108,6 +130,9 @@ public final class VoicePlayer {
         try data.write(to: url, options: .atomic)
         fileURL = url
         let p = try AVAudioPlayer(contentsOf: url)
+        // Before prepareToPlay: a player prepared without it ignores `rate`.
+        p.enableRate = true
+        p.rate = Float(speed.rawValue)
         let d = Delegate { [weak self] in self?.finished() }
         p.delegate = d
         delegate = d

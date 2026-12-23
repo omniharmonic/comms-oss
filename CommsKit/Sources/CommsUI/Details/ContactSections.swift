@@ -109,16 +109,16 @@ struct PersonRoute: Hashable {
 
 // MARK: Call menus
 
-/// The items of a call menu: calls first, then a divider and the apps.
+/// The items of a call menu, in the order given (`CallRoutes` puts the open conversation's
+/// own options first), with a divider wherever calls and apps meet.
 struct CallMenuItems: View {
     let options: [CallOption]
 
     var body: some View {
-        let calls = options.filter { $0.kind != .app }
-        let apps = options.filter { $0.kind == .app }
-        ForEach(calls) { item($0) }
-        if !calls.isEmpty, !apps.isEmpty { Divider() }
-        ForEach(apps) { item($0) }
+        ForEach(Array(options.enumerated()), id: \.element.id) { i, o in
+            if i > 0, (options[i - 1].kind == .app) != (o.kind == .app) { Divider() }
+            item(o)
+        }
     }
 
     private func item(_ o: CallOption) -> some View {
@@ -126,8 +126,9 @@ struct CallMenuItems: View {
             CallOpener.openIfAllowed(o.url)
         } label: {
             Label {
-                Text(o.title)
-                if let detail = o.detail { Text(detail) }
+                // Rows that share a title carry their number or address in the title itself.
+                Text(o.label)
+                if !o.titleRepeats, let detail = o.detail { Text(detail) }
             } icon: {
                 Image(systemName: o.systemImage)
             }

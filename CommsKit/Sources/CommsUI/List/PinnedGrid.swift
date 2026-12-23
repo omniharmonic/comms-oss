@@ -76,17 +76,13 @@ public struct PinnedGrid: View {
 struct PinnedTile: View {
     let thread: CommsThread
     let isSelected: Bool
+    @Environment(\.draftStore) private var drafts
+    private var draft: String? { isSelected ? nil : drafts?.previews[thread.id] }
 
     var body: some View {
         VStack(spacing: ListMetrics.pinnedNameGap) {
             AvatarView(thread.avatar, kind: thread.kind, size: ListMetrics.pinnedAvatar, badge: thread.networks.first,
                        badgeRing: isSelected ? .white : nil, name: thread.title)
-                .overlay(alignment: .top) {
-                    if let preview = PinnedPreview.text(for: thread) {
-                        PinnedPreview(text: preview)
-                            .offset(y: ListMetrics.pinnedPreviewRise)
-                    }
-                }
             HStack(spacing: 3) {
                 if thread.unread.count > 0 {
                     Circle()
@@ -103,16 +99,25 @@ struct PinnedTile: View {
         }
         .padding(.top, ListMetrics.pinnedTilePadTop)
         .padding(.bottom, ListMetrics.pinnedTilePadBottom)
-        .frame(width: ListMetrics.pinnedTileWidth)
+        .frame(maxWidth: ListMetrics.pinnedTileWidth)
         .background {
             if isSelected {
                 RoundedRectangle(cornerRadius: ListMetrics.selectionRadius, style: .continuous).fill(ListMetrics.accent)
             }
         }
         .frame(maxWidth: .infinity)
+        // Over the whole column, not the avatar: on a narrow phone neighbouring bubbles would
+        // otherwise run into each other.
+        .overlay(alignment: .top) {
+            if let preview = PinnedPreview.text(for: thread) ?? draft.map({ "Draft: \($0)" }) {
+                PinnedPreview(text: preview)
+                    .padding(.horizontal, 2)
+                    .offset(y: ListMetrics.pinnedTilePadTop + ListMetrics.pinnedPreviewRise)
+            }
+        }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(ThreadRow.accessibilityLabel(for: thread, time: nil))
+        .accessibilityLabel(ThreadRow.accessibilityLabel(for: thread, time: nil, draft: draft))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
@@ -138,9 +143,9 @@ struct PinnedPreview: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             bubble(Text(text).lineLimit(1).fixedSize())
-            bubble(Text(text).lineLimit(2).frame(width: ListMetrics.pinnedPreviewMaxWidth - 2 * Self.padH))
+            bubble(Text(text).lineLimit(2).frame(maxWidth: ListMetrics.pinnedPreviewMaxWidth - 2 * Self.padH))
         }
-        .frame(width: ListMetrics.pinnedPreviewMaxWidth)
+        .frame(maxWidth: ListMetrics.pinnedPreviewMaxWidth)
         .accessibilityHidden(true)
     }
 

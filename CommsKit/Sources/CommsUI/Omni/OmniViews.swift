@@ -38,15 +38,24 @@ public struct OmniDraftBubble: View {
     let network: CommsNetwork?
     /// A forum draft: the topic it posts in (shown on the card and in the review header).
     let topic: String?
+    /// The draft's picture or video (`CommsOmniState.media`); `hasMedia` with no `media` = it
+    /// carries one this device has not been shown yet.
+    let media: CommsMedia?
+    let hasMedia: Bool
+    /// The draft's payload says video (`Approval.draftMediaIsVideo`): the copy when `media` is nil.
+    let isVideo: Bool
 
     @State private var refining = false
     @State private var feedback = ""
     @State private var reviewing = false
 
-    public init(text: String, busy: Bool = false, canSend: Bool = true, onApprove: @escaping () -> Void = {}, onEdit: @escaping () -> Void = {},
-                onRefine: @escaping (String) -> Void = { _ in }, onDiscard: @escaping () -> Void = {},
+    public init(text: String, media: CommsMedia? = nil, hasMedia: Bool = false, isVideo: Bool = false, busy: Bool = false, canSend: Bool = true, onApprove: @escaping () -> Void = {},
+                onEdit: @escaping () -> Void = {}, onRefine: @escaping (String) -> Void = { _ in }, onDiscard: @escaping () -> Void = {},
                 recipient: String? = nil, network: CommsNetwork? = nil, topic: String? = nil) {
         body_ = text
+        self.media = media
+        self.hasMedia = hasMedia || media != nil
+        self.isVideo = media?.isVideo ?? isVideo
         self.topic = topic
         self.recipient = recipient
         self.network = network
@@ -85,9 +94,33 @@ public struct OmniDraftBubble: View {
         Button("Refine…") { refining = true }
             .lineLimit(1)
             .accessibilityIdentifier("draft-refine")
-        Button("Edit", action: onEdit)
-            .lineLimit(1)
-            .accessibilityIdentifier("draft-edit")
+        // A picture can't move into the composer: Edit is for text drafts.
+        if !hasMedia {
+            Button("Edit", action: onEdit)
+                .lineLimit(1)
+                .accessibilityIdentifier("draft-edit")
+        }
+    }
+
+    private var dashed: some View {
+        RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+            .strokeBorder(Tokens.color.accent.color, style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+            .allowsHitTesting(false)
+    }
+
+    private var sparkle: some View {
+        Image(systemName: OmniStyle.sparkle)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(OmniStyle.tint)
+            .padding(3)
+            .background(.background, in: .circle)
+            .offset(x: -6, y: -6)
+            .allowsHitTesting(false)
+    }
+
+    private var accessibilityText: String {
+        let what = hasMedia ? (isVideo ? "Video" : "Photo") : nil
+        return "Draft from Omni: " + [what, body_.isEmpty ? nil : body_].compactMap { $0 }.joined(separator: ", ")
     }
 
     private var reviewButton: some View {
@@ -110,34 +143,32 @@ public struct OmniDraftBubble: View {
                 .accessibilityHidden(true)
             HStack(alignment: .top, spacing: 0) {
                 Spacer(minLength: 60)
-                ScrollView(.vertical) {
-                    Text(body_)
-                        .font(.system(size: Self.font))
-                        .foregroundStyle(.primary)
+                VStack(alignment: .trailing, spacing: 4) {
+                    // The picture or video above the caption, sized like a chat image.
+                    if hasMedia {
+                        OmniMediaView(media: media, isVideo: isVideo, fill: .outgoing(Tokens.color.outgoingByNetwork.shade(for: network ?? .imessage))) { tile in
+                            tile.overlay { dashed }.overlay(alignment: .topLeading) { sparkle }
+                        }
+                    }
+                    if !body_.isEmpty || !hasMedia {
+                        ScrollView(.vertical) {
+                            Text(body_)
+                                .font(.system(size: Self.font))
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(maxHeight: Self.maxTextHeight)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: Self.maxTextHeight)
-                .fixedSize(horizontal: false, vertical: true)
-                .overlay {
-                    RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
-                        .strokeBorder(Tokens.color.accent.color, style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
-                        .allowsHitTesting(false)
-                }
-                .overlay(alignment: .topLeading) {
-                    Image(systemName: OmniStyle.sparkle)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(OmniStyle.tint)
-                        .padding(3)
-                        .background(.background, in: .circle)
-                        .offset(x: -6, y: -6)
-                        .allowsHitTesting(false)
+                        .overlay { dashed }
+                        .overlay(alignment: .topLeading) { if !hasMedia { sparkle } }
+                    }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("Draft from Omni: \(body_)")
+                .accessibilityLabel(accessibilityText)
                 .accessibilityIdentifier("omni-draft")
             }
             // One row as in Messages' wide bubbles; the main action alone on top when the row would wrap.
@@ -157,12 +188,13 @@ public struct OmniDraftBubble: View {
         }
         .padding(.horizontal, Self.side)
         .sheet(isPresented: $reviewing) {
-            DraftReview(text: body_, busy: busy, canSend: canSend, recipient: Self.recipient(recipient, topic: topic), network: network,
-                        onEdit: onEdit, onRefine: onRefine) {
+            DraftReview(text: body_, busy: busy, canSend: canSend, media: media, hasMedia: hasMedia, isVideo: isVideo,
+                        recipient: Self.recipient(recipient, topic: topic), network: network,
+                        onEdit: hasMedia ? nil : onEdit, onRefine: onRefine) {
                 reviewing = false
                 onApprove()
             }
-            .id(body_) // other text = a new reading (review M1)
+            .id(body_ + "\u{0}" + (media?.token ?? "")) // other text or picture = a new reading (review M1)
         }
         .alert("Refine Draft", isPresented: $refining) {
             TextField("Tell Omni what to change", text: $feedback)
@@ -183,10 +215,17 @@ public struct OmniDraftBubble: View {
 /// that is on screen by construction. Every line must have been on screen — the union of the
 /// visible ranges must cover the text from top to bottom (`ReadCoverage`; a jump leaves a gap and
 /// keeps the button disabled) — and the text must pass the character policy (`DraftText`).
+/// A media draft shows its picture (tap to zoom) or video (tap to play) above the caption, and is
+/// approvable only once that has loaded; the reading rule covers the caption, and an empty caption
+/// needs no reading.
 public struct DraftReview: View {
     let text: String
     let busy: Bool
     let canSend: Bool
+    let media: CommsMedia?
+    let hasMedia: Bool
+    /// The draft's payload says video: the copy when `media` is nil (not listed: the file is gone).
+    let isVideo: Bool
     let onApprove: () -> Void
     /// Who it goes to and on which network (the header and the bubble's colour); nil = unknown.
     let recipient: String?
@@ -202,13 +241,22 @@ public struct DraftReview: View {
     @State private var height: CGFloat = 360
     @State private var refining = false
     @State private var feedback = ""
+    /// The picture or video was fetched for this sheet (a cached picture counts at once).
+    @State private var mediaLoaded = false
+    @State private var mediaFailed = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.mediaLoader) private var loader
+    @Environment(\.mediaFetcher) private var fetcher
 
-    public init(text: String, busy: Bool = false, canSend: Bool = true, recipient: String? = nil, network: CommsNetwork? = nil,
-                embedded: Bool = true, onEdit: (() -> Void)? = nil, onRefine: ((String) -> Void)? = nil, onApprove: @escaping () -> Void = {}) {
+    public init(text: String, busy: Bool = false, canSend: Bool = true, media: CommsMedia? = nil, hasMedia: Bool = false, isVideo: Bool = false,
+                recipient: String? = nil, network: CommsNetwork? = nil, embedded: Bool = true,
+                onEdit: (() -> Void)? = nil, onRefine: ((String) -> Void)? = nil, onApprove: @escaping () -> Void = {}) {
         self.text = text
         self.busy = busy
         self.canSend = canSend
+        self.media = media
+        self.hasMedia = hasMedia || media != nil
+        self.isVideo = media?.isVideo ?? isVideo
         self.recipient = recipient
         self.network = network
         self.embedded = embedded
@@ -224,7 +272,34 @@ public struct DraftReview: View {
     static let maxTextHeight: CGFloat = 420
     #endif
 
-    private var problem: String? { DraftText.problem(text) }
+    private var mediaWord: String { isVideo ? "video" : "picture" }
+    /// A picture with no caption: there is no text to check or to read.
+    private var captionless: Bool { hasMedia && text.isEmpty }
+    private var problem: String? { captionless ? nil : DraftText.problem(text) }
+    private var mediaReady: Bool {
+        guard let media else { return false }
+        return mediaLoaded || (!media.isVideo && loader.cached(media.token) != nil)
+    }
+
+    /// The media half of the approval gate: a media draft needs its picture or video, loaded.
+    static func mediaGate(hasMedia: Bool, media: CommsMedia?, loaded: Bool) -> Bool {
+        !hasMedia || (media != nil && loaded)
+    }
+
+    /// The line under a media draft that isn't ready: loading, failed, or — when the listing named
+    /// no media for it (the file is gone) — no longer available, for good (no spinner).
+    static func mediaStatus(media: CommsMedia?, isVideo: Bool, failed: Bool) -> String {
+        let what = (media?.isVideo ?? isVideo) ? "video" : "picture"
+        if media == nil { return "This \(what) is no longer available. Discard this draft." }
+        return failed ? "Couldn't load the \(what). Close and try again." : "Loading the \(what)…"
+    }
+
+    /// The text half: the caption passes the character policy and has been read through; a media
+    /// draft's empty caption needs neither.
+    static func captionGate(text: String, hasMedia: Bool, problem: String?, read: Bool) -> Bool {
+        if hasMedia && text.isEmpty { return true }
+        return problem == nil && read
+    }
     private var readFraction: Double {
         let h = coverage.contentHeight
         guard h > 0 else { return 0 }
@@ -240,7 +315,11 @@ public struct DraftReview: View {
         return "Read \(pct) %"
         #endif
     }
-    private var approvable: Bool { canSend && !busy && problem == nil && coverage.isComplete }
+    private var approvable: Bool {
+        canSend && !busy
+            && Self.captionGate(text: text, hasMedia: hasMedia, problem: problem, read: coverage.isComplete)
+            && Self.mediaGate(hasMedia: hasMedia, media: media, loaded: mediaReady)
+    }
     private var bubbleFill: Color {
         Tokens.color.outgoingByNetwork.shade(for: network ?? .imessage).mac.color
     }
@@ -252,34 +331,43 @@ public struct DraftReview: View {
     public var body: some View {
         VStack(spacing: 14) {
             header
-            // The draft as it will look: an outgoing bubble in the chat's network colour. The
-            // scroll view's frame IS the on-screen viewport (no insets over the text), so its
-            // visible range is exactly what the owner sees (review round 2, N1).
-            ScrollView {
+            if hasMedia {
                 HStack(spacing: 0) {
                     Spacer(minLength: 36)
-                    Text(text)
-                        .font(.body)
-                        .foregroundStyle(.white)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(bubbleFill, in: .rect(cornerRadius: 18, style: .continuous))
-                        .accessibilityIdentifier("draft-full-text")
+                    OmniMediaView(media: media, isVideo: isVideo, fill: .outgoing(Tokens.color.outgoingByNetwork.shade(for: network ?? .imessage)))
+                        .accessibilityIdentifier("draft-media")
                 }
-                .padding(.vertical, 4)
             }
-            .contentMargins(0, for: .scrollContent)
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: Self.maxTextHeight)
-            .fixedSize(horizontal: false, vertical: true)
-            .onScrollGeometryChange(for: [CGFloat].self) { g in
-                [g.contentOffset.y + g.contentInsets.top, g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom, g.contentSize.height, g.containerSize.width]
-            } action: { _, v in
-                coverage.see(v[0]...max(v[0], v[1]), contentHeight: v[2], width: v[3])
-                #if DEBUG
-                lastSeen = v.map { String(Int($0)) }.joined(separator: "/")
-                #endif
+            if !captionless {
+                // The draft as it will look: an outgoing bubble in the chat's network colour. The
+                // scroll view's frame IS the on-screen viewport (no insets over the text), so its
+                // visible range is exactly what the owner sees (review round 2, N1).
+                ScrollView {
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 36)
+                        Text(text)
+                            .font(.body)
+                            .foregroundStyle(.white)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(bubbleFill, in: .rect(cornerRadius: 18, style: .continuous))
+                            .accessibilityIdentifier("draft-full-text")
+                    }
+                    .padding(.vertical, 4)
+                }
+                .contentMargins(0, for: .scrollContent)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: Self.maxTextHeight)
+                .fixedSize(horizontal: false, vertical: true)
+                .onScrollGeometryChange(for: [CGFloat].self) { g in
+                    [g.contentOffset.y + g.contentInsets.top, g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom, g.contentSize.height, g.containerSize.width]
+                } action: { _, v in
+                    coverage.see(v[0]...max(v[0], v[1]), contentHeight: v[2], width: v[3])
+                    #if DEBUG
+                    lastSeen = v.map { String(Int($0)) }.joined(separator: "/")
+                    #endif
+                }
             }
             status
             actions
@@ -296,6 +384,9 @@ public struct DraftReview: View {
         .presentationDetents([.height(height)])
         .presentationDragIndicator(.hidden)
         #endif
+        .task(id: media?.token) { await loadMedia() }
+        // Tapping the picture zooms (Quick Look / the full-screen viewer) over this sheet.
+        .modifier(MediaViewerIf(on: embedded && hasMedia))
         .alert("Refine Draft", isPresented: $refining) {
             TextField("Tell Omni what to change", text: $feedback)
                 .accessibilityIdentifier("draft-refine-field")
@@ -308,6 +399,25 @@ public struct DraftReview: View {
             }
         } message: {
             Text("Omni will write a new draft. Nothing is sent.")
+        }
+    }
+
+    /// Fetch the picture (into the shared cache the bubble draws from) or the video, so Approve &
+    /// Send waits for media that can actually be shown.
+    private func loadMedia() async {
+        mediaLoaded = false
+        mediaFailed = false
+        guard let media else { return }
+        do {
+            if media.isVideo {
+                _ = try await fetcher.fetch(media.token)
+            } else if loader.cached(media.token) == nil {
+                _ = try await loader.load(media.token)
+            }
+            mediaLoaded = true
+        } catch is CancellationError {
+        } catch {
+            mediaFailed = true
         }
     }
 
@@ -355,7 +465,16 @@ public struct DraftReview: View {
             Text(problem).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("draft-review-problem")
-        } else if !coverage.isComplete {
+        } else if hasMedia && !mediaReady {
+            HStack(spacing: 8) {
+                if !mediaFailed && media != nil { ProgressView().controlSize(.small) }
+                Text(Self.mediaStatus(media: media, isVideo: isVideo, failed: mediaFailed))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("draft-media-status")
+        } else if !captionless && !coverage.isComplete {
             HStack(spacing: 8) {
                 ProgressView(value: readFraction)
                     .progressViewStyle(.linear)
@@ -418,9 +537,90 @@ public struct DraftReview: View {
         .tint(OmniStyle.tint)
         .controlSize(.large)
         .disabled(!approvable)
-        .accessibilityHint(approvable ? "Sends this exact text as your message after Face ID or Touch ID" : "Read the whole draft first")
+        .accessibilityHint(approvable ? (hasMedia ? "Sends this exact \(mediaWord) and caption as your message after Face ID or Touch ID"
+                                                  : "Sends this exact text as your message after Face ID or Touch ID")
+                                      : (hasMedia && !mediaReady
+                                            ? (media == nil ? "This \(mediaWord) is no longer available" : "Wait for the \(mediaWord) to load")
+                                            : "Read the whole draft first"))
         .accessibilityValue(coverageDescription)
         .accessibilityIdentifier("draft-approve")
+    }
+}
+
+/// One picture or video from Omni (a draft's, or in its note), drawn by the transcript's
+/// `MediaBubble`: tap a picture to zoom, a video to play. A video without a poster frame is a plain
+/// tile with its type, length and size under it. `media == nil`: one this device has not been
+/// shown yet (a placeholder tile).
+struct OmniMediaView: View {
+    let media: CommsMedia?
+    /// With no `media` (not listed: the file is gone), which kind the tile stands for.
+    let isVideo: Bool
+    let fill: BubbleFill
+    /// Draws on the tile itself (a draft's dashed outline), not on the line under it.
+    var decorate: (AnyView) -> AnyView = { $0 }
+    @Environment(\.bubbleMetrics) private var metrics
+    @Environment(\.colorScheme) private var scheme
+
+    init(media: CommsMedia?, isVideo: Bool = false, fill: BubbleFill) {
+        self.media = media
+        self.isVideo = media?.isVideo ?? isVideo
+        self.fill = fill
+    }
+
+    init<V: View>(media: CommsMedia?, isVideo: Bool = false, fill: BubbleFill, @ViewBuilder decorate: @escaping (AnyView) -> V) {
+        self.media = media
+        self.isVideo = media?.isVideo ?? isVideo
+        self.fill = fill
+        self.decorate = { AnyView(decorate($0)) }
+    }
+
+    static func attachment(_ m: CommsMedia) -> CommsAttachment {
+        CommsAttachment(kind: m.isVideo ? .video : .image, mime: m.mime, size: m.size, w: m.w, h: m.h, durationMs: m.durationMs,
+                        name: m.title, mediaToken: m.token)
+    }
+
+    /// "MP4 video · 0:12 · 4.2 MB".
+    static func detail(_ m: CommsMedia) -> String {
+        let sub = m.mime.split(separator: "/").last.map(String.init) ?? ""
+        let type = sub == "quicktime" ? "MOV" : sub.uppercased()
+        var parts = ["\(type.isEmpty ? "" : type + " ")\(m.isVideo ? "video" : "picture")"]
+        if let ms = m.durationMs { parts.append(String(format: "%d:%02d", ms / 60_000, (ms / 1000) % 60)) }
+        parts.append(MediaBubble.byteString(m.size))
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        if let media {
+            VStack(alignment: .trailing, spacing: 3) {
+                decorate(AnyView(MediaBubble(Self.attachment(media), fill: fill, tail: false)))
+                if media.isVideo {
+                    Text(Self.detail(media))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("omni-media-detail")
+                }
+            }
+        } else {
+            decorate(AnyView(
+                RoundedRectangle(cornerRadius: metrics.radius, style: .continuous)
+                    .fill(BubblePalette(scheme: scheme).incomingFill)
+                    .frame(width: metrics.mediaMaxWidth * 0.6, height: metrics.mediaMaxWidth * 0.45)
+                    // Not listed with its draft: gone for good, so no spinner.
+                    .overlay {
+                        Image(systemName: isVideo ? "video.slash" : "photo")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("This \(isVideo ? "video" : "picture") is no longer available")))
+        }
+    }
+}
+
+/// `.mediaViewer()` only when `on` (a sheet that shows media presents its own viewer).
+struct MediaViewerIf: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.mediaViewer() } else { content }
     }
 }
 
@@ -448,12 +648,17 @@ public struct OmniStatusChip: View {
 public struct OmniNoteCard: View {
     let title: String
     let text: String
+    /// Pictures and videos Omni put in its note (tap to zoom or play).
+    let media: [CommsMedia]
     let onClose: () -> Void
-    public init(title: String, text: String, onClose: @escaping () -> Void = {}) {
+    public init(title: String, text: String, media: [CommsMedia] = [], onClose: @escaping () -> Void = {}) {
         self.title = title
         self.text = text
+        self.media = media
         self.onClose = onClose
     }
+
+    static let thumbWidth: CGFloat = 132
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -478,6 +683,19 @@ public struct OmniNoteCard: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxHeight: 96)
             .fixedSize(horizontal: false, vertical: true)
+            if !media.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 8) {
+                        ForEach(Array(media.enumerated()), id: \.offset) { _, m in
+                            OmniMediaView(media: m, fill: .incoming)
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                .environment(\.bubbleMaxWidth, Self.thumbWidth)
+                .accessibilityIdentifier("omni-note-media")
+            }
         }
         .padding(12)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
@@ -527,6 +745,8 @@ public struct OmniTranscriptAccessory: View {
     @Environment(\.omniStore) private var omni
     @State private var draftIndex = 0
     @State private var showsNote = false
+    /// The draft a link asked for, open in its review sheet (`NeedsYouDetail`).
+    @State private var linkedDraft: Approval?
 
     public init(store: TimelineStore) { self.store = store }
 
@@ -541,7 +761,7 @@ public struct OmniTranscriptAccessory: View {
                 // Omni's note: shown when no draft waits; with a draft, one tap away (it may explain it).
                 if let r = omni.reply(id) {
                     if drafts.isEmpty || showsNote {
-                        OmniNoteCard(title: r.turn.kind == .catchUp ? "Catch Up" : "Omni", text: r.reply.text) {
+                        OmniNoteCard(title: r.turn.kind == .catchUp ? "Catch Up" : "Omni", text: r.reply.text, media: r.reply.media) {
                             if drafts.isEmpty { omni.dismissReply(id) } else { showsNote = false }
                         }
                         .transition(.opacity)
@@ -565,7 +785,8 @@ public struct OmniTranscriptAccessory: View {
                 if drafts.indices.contains(index), let d = CommsDraft(drafts[index]) {
                     let draft = drafts[index]
                     OmniDraftBubble(
-                        text: d.body, busy: omni.deciding.contains(draft.id), canSend: store.canSend,
+                        text: d.body, media: omni.media(for: draft.id), hasMedia: d.hasMedia, isVideo: draft.draftMediaIsVideo,
+                        busy: omni.deciding.contains(draft.id), canSend: store.canSend,
                         onApprove: { Task { await omni.approve(draft, threadID: id) } },
                         onEdit: { Task { await omni.edit(draft, threadID: id) } },
                         onRefine: { f in Task { await omni.refine(draft, threadID: id, feedback: f) } },
@@ -600,7 +821,31 @@ public struct OmniTranscriptAccessory: View {
             }
             .animation(.snappy, value: omni.drafts(id).map(\.id))
             .animation(.snappy, value: omni.isDrafting(id))
-            .task(id: id) { await omni.load(id) }
+            .task(id: id) {
+                await omni.load(id)
+                // A draft waiting here can be decided in the Omni app: ask again while it shows.
+                await omni.keepFresh(id)
+            }
+            // "Open in Comms" on an Omni draft card (CommsLink `…/draft/<approval id>`).
+            .task(id: omni.focusedDraft) { await showLinkedDraft(omni, id) }
+            .sheet(item: $linkedDraft) { a in
+                NeedsYouDetail(approval: a, onOpenConversation: { _ in linkedDraft = nil })
+            }
+        }
+    }
+
+    /// The draft a link named, in front: this conversation's draft bubble shows it, and its review
+    /// sheet opens over the conversation (Review & Send for a Comms reply draft; for a draft Comms
+    /// does not decide, e.g. a Telegram or WhatsApp message proposed with only its room, the text
+    /// read-only with Approve in Omni). Showing only: nothing is approved or sent here.
+    private func showLinkedDraft(_ omni: OmniStore, _ id: String) async {
+        guard let draftID = omni.takeFocusedDraft(for: id) else { return }
+        await omni.load(id)
+        if let i = omni.drafts(id).firstIndex(where: { $0.id == draftID }) { draftIndex = i }
+        if let a = await omni.waitingApproval(draftID) {
+            linkedDraft = a
+        } else {
+            omni.noteDraftGone(id)
         }
     }
 }
@@ -661,7 +906,11 @@ struct NeedsYouRow: View {
     }
 
     static func detail(_ a: Approval) -> String {
-        if let d = CommsDraft(a) { return d.body }
+        if let d = CommsDraft(a) {
+            guard d.hasMedia else { return d.body }
+            let what = a.payload["media"]?["kind"]?.stringValue == "video" ? "🎥 Video" : "📷 Photo"
+            return d.body.isEmpty ? what : "\(what) · \(d.body)"
+        }
         return a.payload["body"]?.stringValue ?? a.payload["title"]?.stringValue ?? a.payload["text"]?.stringValue ?? "Approve in Omni"
     }
 
@@ -700,9 +949,13 @@ struct NeedsYouDetail: View {
     var body: some View {
         if let d = CommsDraft(approval) {
             VStack(spacing: 0) {
-                DraftReview(text: d.body, busy: omni?.deciding.contains(approval.id) ?? true, canSend: omni != nil,
+                let media = omni?.media(for: approval.id)
+                // Decided elsewhere while this sheet was open: it can no longer be sent from here.
+                let waiting = omni.map { o in o.deciding.contains(approval.id) || o.needsYou.contains { $0.id == approval.id } } ?? false
+                DraftReview(text: d.body, busy: omni?.deciding.contains(approval.id) ?? true, canSend: omni != nil && waiting,
+                            media: media, hasMedia: d.hasMedia, isVideo: approval.draftMediaIsVideo,
                             recipient: OmniDraftBubble.recipient(approval.summary.map { $0.hasPrefix("Reply to ") ? String($0.dropFirst(9)) : $0 }, topic: d.topic),
-                            onEdit: onOpenConversation.map { open in {
+                            onEdit: d.hasMedia ? nil : onOpenConversation.map { open in {
                                 Task { await omni?.edit(approval, threadID: d.threadID) }
                                 open(d.threadID)
                             } },
@@ -712,7 +965,11 @@ struct NeedsYouDetail: View {
                         if await omni?.approve(approval, threadID: d.threadID) == true { dismiss() }
                     }
                 }
-                .id(d.body)
+                .id(d.body + "\u{0}" + (media?.token ?? ""))
+                // Needs You lists drafts without their media: read the conversation's Omni state.
+                .task(id: approval.id) {
+                    if d.hasMedia, omni?.media(for: approval.id) == nil { await omni?.load(d.threadID) }
+                }
                 if let notice = omni?.notices[d.threadID] {
                     Text(notice.text).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .padding(.horizontal).padding(.bottom, 8)
@@ -845,6 +1102,10 @@ struct NeedsYouPage: View {
                 .accessibilityIdentifier("needs-you-empty")
             }
         }
-        .task { await omni?.loadNeedsYou() }
+        .task {
+            await omni?.loadNeedsYou()
+            // Proposals decided in the Omni app leave this page while it is on screen.
+            await omni?.keepNeedsYouFresh()
+        }
     }
 }

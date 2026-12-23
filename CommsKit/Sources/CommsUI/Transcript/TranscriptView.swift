@@ -6,8 +6,7 @@ import SwiftUI
 
 /// The Mac transcript: the conversation's rows in the anchored table, under a floating glass
 /// header (avatar + name pill, which toggles the Details inspector), the source-error banner,
-/// a scroll-to-bottom glass button when more than a screen up, and the Phase 1 composer
-/// placeholder. Media and avatars load through `\.mediaLoader` / `\.avatarLoader`.
+/// a scroll-to-bottom glass button when more than a screen up, and the composer. Media and avatars load through `\.mediaLoader` / `\.avatarLoader`.
 public struct TranscriptView: View {
     let store: TimelineStore
 
@@ -49,7 +48,10 @@ public struct TranscriptView: View {
                 mediaLoader: mediaLoader,
                 scroller: scroller,
                 sendActions: .store(store),
+                linkPreviews: store.linkPreviews,
                 interactions: .store(store, omni: omni),
+                // Read here so a transcript opening or arriving re-lays out its row.
+                voiceRevision: VoiceTranscriptStore.shared.revision,
                 overlayShown: overlay != nil,
                 onPresentOverlay: { context, mode in overlay = OverlayRequest(context: context, mode: mode) },
                 onNeedsOlder: { Task { await store.loadOlder() } },
@@ -197,8 +199,8 @@ public struct TranscriptView: View {
 
     @ViewBuilder private var placeholder: some View {
         if store.rows.isEmpty {
-            if store.isLoading {
-                ProgressView().controlSize(.small)
+            if store.isLoading || !store.hasStartedLoading {
+                QuietProgress()
             } else if store.sourceError == nil, store.loadError == nil, !store.isStalled {
                 Text("No Messages").font(.callout).foregroundStyle(.secondary)
             }
@@ -223,7 +225,6 @@ struct LoadEarlierButton: View {
     }
 }
 
-/// Phase 1 has no composer: a disabled capsule says what is coming.
 /// A 36 pt glass circle in the transcript's toolbar band (kit: XL toolbar button, 36 pt,
 /// glyph Medium 13 → 15 here as in Messages). Inert ones say so to VoiceOver.
 struct TranscriptToolbarButton: View {
@@ -281,7 +282,7 @@ struct TranscriptCallMenu: View {
     let options: [CallOption]
 
     var body: some View {
-        let ordered = options.filter { $0.kind == .video } + options.filter { $0.kind == .audio } + options.filter { $0.kind == .app }
+        let ordered = CallRoutes.toolbar(options)
         if !ordered.isEmpty {
             Menu {
                 CallMenuItems(options: ordered)
@@ -331,7 +332,11 @@ struct TranscriptTable: NSViewControllerRepresentable {
     let mediaLoader: MediaLoader
     let scroller: TranscriptScroller
     let sendActions: SendActions
+    let linkPreviews: LinkPreviewStore?
     let interactions: MessageInteractions
+    /// `VoiceTranscriptStore.revision`: a change re-applies the rows (transcripts are part of
+    /// each row's layout context).
+    let voiceRevision: Int
     let overlayShown: Bool
     let onPresentOverlay: (MessageOverlayContext, MessageOverlayMode) -> Void
     let onNeedsOlder: () -> Void
@@ -350,6 +355,8 @@ struct TranscriptTable: NSViewControllerRepresentable {
         c.onFarFromBottomChange = onFarFromBottomChange
         c.mediaLoader = mediaLoader
         c.sendActions = sendActions
+        c.linkPreviews = linkPreviews
+        c.voiceTranscripts = .shared
         c.interactions = interactions
         c.overlayShown = overlayShown
         c.onPresentOverlay = onPresentOverlay

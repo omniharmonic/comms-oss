@@ -67,6 +67,43 @@ final class LaunchTests: XCTestCase {
         XCTAssertEqual(made, 0, "nothing restored without a saved server")
     }
 
+    /// A signed-in launch on a slow network shows the list, never the sign-in screen it used to
+    /// flash ("Checking the server…"), then the main window.
+    func testSignedInLaunchNeverShowsSignIn() async throws {
+        UserDefaults.standard.set("https://prism.example.com", forKey: "comms.serverOrigin")
+        defer { UserDefaults.standard.removeObject(forKey: "comms.serverOrigin") }
+        let backend = try DemoBackend.make()
+        backend.setCapabilitiesDelay(.milliseconds(700))
+        let tokens = InMemoryTokenStore()
+        let host = show(RootView(makeSession: { origin in
+            try? tokens.setToken("t", for: origin)
+            return Session(origin: origin, store: tokens, backendFactory: { _ in backend }, drafts: DraftStore(), listCache: ThreadListCache())
+        }, ready: { s in AnyView(MainWindow(backend: s.backend!, drafts: s.drafts, listCache: s.listCache)) }))
+        let clock = ContinuousClock()
+        let end = clock.now + .seconds(8)
+        var sawSignIn = false, sawList = false
+        while clock.now < end, backend.requestedEventIDs.isEmpty {
+            host.layoutSubtreeIfNeeded()
+            sawSignIn = sawSignIn || views(in: host).contains { ($0 as? NSTextField)?.isEditable == true && ($0 as? NSTextField)?.stringValue.hasPrefix("https://") == true }
+            sawList = sawList || views(in: host).contains { $0 is NSSplitView }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(sawSignIn, "the sign-in form was on screen during a signed-in launch")
+        XCTAssertTrue(sawList, "the list's window was on screen while the sign-in was checked")
+        XCTAssertFalse(backend.requestedEventIDs.isEmpty, "the main window followed")
+    }
+
+    /// A saved server whose sign-in is gone still ends at the sign-in screen.
+    func testLaunchWithoutATokenEndsAtSignIn() async throws {
+        UserDefaults.standard.set("https://prism.example.com", forKey: "comms.serverOrigin")
+        defer { UserDefaults.standard.removeObject(forKey: "comms.serverOrigin") }
+        let host = show(RootView(makeSession: { origin in
+            Session(origin: origin, store: InMemoryTokenStore(), backendFactory: { _ in try! DemoBackend.make() }, drafts: DraftStore(), listCache: ThreadListCache())
+        }))
+        let field = try await waitFor("the server field") { self.views(in: host).contains { ($0 as? NSTextField)?.isEditable == true } }
+        XCTAssertTrue(field)
+    }
+
     // MARK: Helpers
 
     private func show(_ view: some View) -> NSView {

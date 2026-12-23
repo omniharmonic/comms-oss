@@ -21,9 +21,9 @@ struct ComposerAttachmentStrip: View {
                                     .foregroundStyle(.white)
                                     .frame(width: 20, height: 20)
                                     .background(Circle().fill(.black.opacity(0.55)))
-                                    .contentShape(.circle)
+                                    .hitTarget(width: 20, height: 20)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.pressable)
                             .padding(4)
                             .accessibilityLabel("Remove \(a.filename)")
                             .accessibilityIdentifier("composer-attachment-remove")
@@ -70,7 +70,7 @@ struct ComposerAttachmentTile: View {
                         .font(.callout)
                         .lineLimit(2)
                         .truncationMode(.middle)
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.data.count), countStyle: .file))
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.byteCount), countStyle: .file))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

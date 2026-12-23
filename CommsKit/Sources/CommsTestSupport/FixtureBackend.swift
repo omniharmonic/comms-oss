@@ -19,6 +19,7 @@ public final class FixtureBackend: ChatBackend {
         var filtersThreadQuery = false
         /// How long `threads(_:)` takes to answer (nil = at once).
         var threadsDelay: Duration?
+        var capabilitiesDelay: Duration?
         /// Every `threads(_:)` query, as made.
         var threadQueries: [CommsThreadQuery] = []
         var threadsError: (any Error)?
@@ -139,6 +140,7 @@ public final class FixtureBackend: ChatBackend {
     let state: OSAllocatedUnfairLock<State>
     /// Full search / tidy-up state (FixtureSearch.swift).
     let searchState = FixtureSearchState()
+    let linkPreviewState = FixtureLinkPreviewState()
 
     /// What a correct Comms server declares. (The wire models have no public memberwise
     /// initialisers, so this decodes the server's JSON.)
@@ -233,6 +235,9 @@ public final class FixtureBackend: ChatBackend {
     /// Filter `threads(_:)` answers by the query (folder, Unread, Network), as the server does.
     /// Off by default: tests that program a page get exactly that page.
     /// Make `threads(_:)` take `delay` (a slow server; nil = at once).
+    /// How long the server takes to answer at launch (the launch screen).
+    public func setCapabilitiesDelay(_ delay: Duration?) { state.withLock { $0.capabilitiesDelay = delay } }
+
     public func setThreadsDelay(_ delay: Duration?) {
         state.withLock { $0.threadsDelay = delay }
     }
@@ -345,6 +350,9 @@ public final class FixtureBackend: ChatBackend {
             return CommsPushRegistration(ok: true, pushEnabled: s.notifyAvailability.push)
         }
     }
+
+    /// Every conversation as the server has it now.
+    public var currentThreads: [CommsThread] { state.withLock { $0.threads } }
 
     /// The thread `threads(_:)` / `thread(id:)` currently answer for `id`.
     public func currentThread(id: String) -> CommsThread? {
@@ -726,6 +734,7 @@ public final class FixtureBackend: ChatBackend {
     }
 
     public func capabilities() async throws -> CommsCapabilities {
+        if let delay = state.withLock({ $0.capabilitiesDelay }) { try await Task.sleep(for: delay) }
         let result = state.withLock { s -> Result<CommsCapabilities, any Error> in
             s.capabilityCalls += 1
             return s.capabilities

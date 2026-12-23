@@ -180,26 +180,19 @@ public struct ComposeView: View {
                 Group {
                     if store.isSending {
                         ProgressView().controlSize(.small)
+                            .frame(width: ControlMetrics.send.width, height: ControlMetrics.send.height)
                             .accessibilityLabel("Sending")
                     } else {
-                        Button { Task { await sendNow() } } label: {
-                            Image(systemName: "arrow.up")
-                                .font(.body.weight(.bold))
-                                .imageScale(.small)
-                                .foregroundStyle(.white)
-                                .frame(width: 28, height: 28)
-                                .background(store.canSend ? sendBlue : Color.gray.opacity(0.4), in: .circle)
-                        }
-                        .buttonStyle(.plain)
+                        SendCapsule(tint: sendBlue) { Task { await sendNow() } }
                         .disabled(!store.canSend)
                         .accessibilityLabel("Send")
                         .accessibilityHint(store.canSend ? "" : (store.recipient == nil ? "Choose a recipient first" : store.isEmail && store.subject.isEmpty ? "Add a subject first" : "Write a message first"))
                         .accessibilityIdentifier("compose-send")
                     }
                 }
-                .frame(width: 28, height: 28)
+                // The same place as in a conversation: the capsule centred on one line of text.
                 .padding(.trailing, 4)
-                .padding(.bottom, 4)
+                .padding(.bottom, ComposeView.sendInset)
             }
             .font(Self.fieldFont)
             .background(Capsule().strokeBorder(.separator, lineWidth: 1))
@@ -223,6 +216,11 @@ public struct ComposeView: View {
     /// The text style of the To: and message fields (Dynamic Type: body on both platforms,
     /// 17 pt on iPhone and 13 pt on the Mac at the default size).
     static let fieldFont = Font.body
+    #if os(iOS)
+    static let sendInset: CGFloat = 4
+    #else
+    static let sendInset: CGFloat = 5
+    #endif
     #if os(iOS)
     static let inset: CGFloat = 16
     static let toRowHeight: CGFloat = 44

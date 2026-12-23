@@ -16,6 +16,8 @@ public final class MainWindowModel {
     /// The window's outgoing messages: they outlive each transcript (leaving a conversation
     /// before the echo, or with a "Not Delivered" bubble, keeps them).
     public let outbox: Outbox
+    /// Unsent drafts, one per conversation (shared by every window of the sign-in).
+    public var drafts: DraftStore { outbox.drafts }
     /// Full message search (Task 4).
     public let search: MessageSearchStore
     /// Contact tidy-up: People to tidy and "Who is this?" (Task 4).
@@ -25,11 +27,11 @@ public final class MainWindowModel {
 
     /// `presence`: the owner check before Approve & Send (Face ID / Touch ID; the DEBUG demo and
     /// tests pass a fixed answer).
-    public init(backend: any ChatBackend, presence: any OwnerPresence = DeviceOwnerPresence()) {
-        store = ThreadListStore(backend: backend)
+    public init(backend: any ChatBackend, presence: any OwnerPresence = DeviceOwnerPresence(), drafts: DraftStore? = nil, listCache: ThreadListCache? = nil) {
+        store = ThreadListStore(backend: backend, cache: listCache)
         search = MessageSearchStore(backend: backend)
         tidy = TidyStore(backend: backend)
-        outbox = Outbox(backend: backend)
+        outbox = Outbox(backend: backend, drafts: drafts)
         omni = OmniStore(backend: backend, presence: presence)
         media = MediaLoader(fetch: { token in try await backend.media(token: token).0 })
         avatars = AvatarLoader { token in try await backend.media(token: token).0 }

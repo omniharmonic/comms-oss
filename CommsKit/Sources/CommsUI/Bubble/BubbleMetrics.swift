@@ -1,3 +1,4 @@
+import CommsCore
 import CoreGraphics
 import CoreText
 import SwiftUI
@@ -103,6 +104,18 @@ public struct BubbleMetrics: Sendable, Equatable {
         return m
     }
 
+    /// Dynamic Type: the text and what is sized by it grow; bubble corners, gaps, avatars and
+    /// pictures stay (as in Messages).
+    public func textScaled(by factor: CGFloat) -> BubbleMetrics {
+        guard factor != 1 else { return self }
+        var m = self
+        for kp in [\.bodySize, \.lineHeight, \.captionSize, \.previewTitleSize, \.previewSiteSize] as [WritableKeyPath<BubbleMetrics, CGFloat>] {
+            m[keyPath: kp] *= factor
+        }
+        m.minHeight = max(minHeight, m.lineHeight + 2 * padV)
+        return m
+    }
+
     #if os(macOS)
     public static let current = mac
     #else
@@ -128,6 +141,11 @@ extension EnvironmentValues {
     @Entry public var selfSenderIDs: Set<String> = []
     /// Loads media tokens through the authenticated backend.
     @Entry public var mediaLoader: MediaLoader = .none
+    /// The open conversation's link previews (`message.link`); nil = none offered (no card).
+    @Entry public var linkPreviews: LinkPreviewStore? = nil
+    /// Voice-message transcripts of the row being drawn, by `VoiceTranscriptKey` (from the row's
+    /// layout context, so a transcript opening is measured with its row). Empty = none shown.
+    @Entry public var voiceTranscripts: [String: VoiceTranscriptDisplay] = [:]
     /// Collapsed long message: the text bubble shows at most this many lines, fading out
 }
 

@@ -107,6 +107,27 @@ final class ReadStateTests: XCTestCase {
         XCTAssertNil(store.error)
     }
 
+    func testKeepChatsArchivedPatchesOnlyItsKeyAndMergesLikeTheServer() {
+        var old = CommsNotifySettings.defaults
+        old.keepArchived = true
+        var new = old
+        new.keepArchived = false
+        let p = CommsNotifySettingsPatch.diff(from: old, to: new)
+        XCTAssertEqual(p, { var q = CommsNotifySettingsPatch(); q.keepArchived = false; return q }())
+        XCTAssertEqual(old.applying(p).keepArchived, false)
+        XCTAssertNil(CommsNotifySettings.defaults.keepArchived, "an older server: no toggle")
+    }
+
+    func testAlwaysNotifyForPeopleIKnowPatchesOnlyItsKey() {
+        var old = CommsNotifySettings.defaults
+        old.knownPeopleAlways = true
+        var new = old
+        new.knownPeopleAlways = false
+        let p = CommsNotifySettingsPatch.diff(from: old, to: new)
+        XCTAssertEqual(p, { var q = CommsNotifySettingsPatch(); q.knownPeopleAlways = false; return q }())
+        XCTAssertEqual(old.applying(p).knownPeopleAlways, false)
+    }
+
     func testSettingsStoreRevertsAFailedSave() async throws {
         struct Failing: ChatBackend {
             func capabilities() async throws -> CommsCapabilities { FixtureBackend.validCapabilities }

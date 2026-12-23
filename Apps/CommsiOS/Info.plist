@@ -18,15 +18,35 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Comms links</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>comms</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Comms takes the photos and videos you choose to send.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Comms asks for Face ID before it sends a reply Omni drafted for you.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Comms sends voice messages to your own transcription server on this network, when you choose one.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Comms records audio messages you choose to send.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Comms transcribes voice messages on this device when you ask it to.</string>
 </dict>
 </plist>

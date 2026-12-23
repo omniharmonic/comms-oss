@@ -25,6 +25,9 @@ public final class Outbox {
     /// conversation's next load shows the real message.
     @ObservationIgnored public var sentRetention: TimeInterval = 30 * 60
 
+    /// The owner's unsent drafts: what is sent stays there until the server has it.
+    @ObservationIgnored public let drafts: DraftStore
+
     @ObservationIgnored private let backend: any ChatBackend
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private var chain: Task<Void, Never>?
@@ -38,8 +41,10 @@ public final class Outbox {
         var files: Set<URL> = []
     }
 
-    public init(backend: any ChatBackend, now: @escaping @MainActor () -> Date = { Date() }) {
+    /// `drafts` nil: drafts in memory only.
+    public init(backend: any ChatBackend, drafts: DraftStore? = nil, now: @escaping @MainActor () -> Date = { Date() }) {
         self.backend = backend
+        self.drafts = drafts ?? DraftStore()
         self.now = now
         OutgoingFiles.sweepOnce()
     }
@@ -84,7 +89,9 @@ public final class Outbox {
             // Ranges against the TRIMMED text: what the server receives.
             let lead = text.unicodeScalars.prefix { CharacterSet.whitespacesAndNewlines.contains($0) }.reduce(0) { $0 + $1.utf16.count }
             let ranges = MentionText.resolve(trimmed, picks: mentions, offset: lead)
-            batch.append(PendingSend(threadID: threadID, clientID: UUID().uuidString.lowercased(), email: email,
+            let clientID = UUID().uuidString.lowercased()
+            drafts.queued(threadID, text: trimmed, clientID: clientID)
+            batch.append(PendingSend(threadID: threadID, clientID: clientID, email: email,
                                      content: .text(trimmed, replyTo: replyTo, mentions: ranges), createdAt: nextDate(threadID), channel: channel, topic: topic))
         }
         guard !batch.isEmpty else { return }
@@ -137,6 +144,7 @@ public final class Outbox {
             fresh = PendingSend(threadID: t, clientID: b.id.uuidString.lowercased(), content: .attachment(b), createdAt: nextDate(t), channel: p.channel, topic: p.topic)
         }
         fresh.state = .sending
+        drafts.renamed(t, from: clientID, to: fresh)
         byThread[t, default: []].append(fresh)
         changed(t)
         await enqueue([fresh.clientID]).value
@@ -290,6 +298,7 @@ public final class Outbox {
         }
         guard let (t2, j) = locate(clientID) else { return }
         byThread[t2]?[j].state = state
+        if case .sent = state { drafts.settled(t2, clientID: clientID) }
         if case .sent = state, case .attachment(let a) = byThread[t2]?[j].content {
             // Uploaded: keep only what the bubble needs.
             if a.kind == .image { LocalMedia.keepPreview(for: a.id) } else { LocalMedia.remove(a.id) }
@@ -326,6 +335,7 @@ public final class Outbox {
     private func release(file url: URL?) { if let url { held.withLock { _ = $0.files.remove(url) } } }
 
     private func free(_ p: PendingSend) {
+        drafts.settled(p.threadID, clientID: p.clientID)
         guard case .attachment(let a) = p.content else { return }
         LocalMedia.remove(a.id)
         a.deleteFile()

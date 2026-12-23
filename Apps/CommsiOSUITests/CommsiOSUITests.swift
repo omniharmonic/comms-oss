@@ -608,6 +608,29 @@ final class CommsiOSUITests: XCTestCase {
         return visible.contains(CGPoint(x: e.frame.midX, y: e.frame.midY))
     }
 
+    /// What is typed and not sent is still there after leaving the conversation: "Draft: …" on
+    /// its row, and in the composer on the way back. Nothing is sent.
+    func testUnsentDraftSurvivesLeavingTheConversation() throws {
+        launch()
+        try XCTSkipIf(isPad, "iPad keeps list and conversation side by side")
+        let jamie = element(labelBeginsWith: "Jamie Abbott,")
+        XCTAssertTrue(jamie.waitForExistence(timeout: 20), "the demo list")
+        jamie.tap()
+        let field = app.descendants(matching: .any)["composer-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer")
+        field.tap()
+        field.typeText("Running ten minutes late")
+        XCTAssertTrue(app.buttons["composer-send"].firstMatch.waitForExistence(timeout: 5))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        let drafted = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'thread-row-' AND label BEGINSWITH 'Jamie Abbott,' AND label CONTAINS 'Running ten minutes late'")).firstMatch
+        XCTAssertTrue(drafted.waitForExistence(timeout: 5), "the row says there is a draft")
+        snap("draft-row")
+        drafted.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "Running ten minutes late", "the draft is back")
+        snap("draft-restored")
+    }
+
     /// Phase 2b C3: Compose → New Message sheet → type a name in To: → pick her existing
     /// conversation → it opens (nothing is sent).
     func testComposePickExistingConversationOpensIt() {
@@ -1191,6 +1214,60 @@ final class CommsiOSUITests: XCTestCase {
         let byID = app.buttons[id]
         if byID.exists { return byID }
         return app.collectionViews.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@ OR label BEGINSWITH %@", id, title, title)).firstMatch
+    }
+
+    /// Voice messages (demo backend; Theo's voice note is a real ten-second clip): the transcript
+    /// button transcribes it on this device and opens the text under the waveform; play, then two
+    /// taps on the speed pill (1× → 1.25× → 1.5×) while it plays. The bubble is one accessibility
+    /// element (its speed and transcript are custom actions XCUITest cannot call), so the taps go
+    /// to points inside its frame. Exports ios-voice-*.png.
+    func testVoiceMessageSpeedAndTranscript() {
+        launch()
+        let theo = element(labelBeginsWith: "Theo Marsh,")
+        XCTAssertTrue(theo.waitForExistence(timeout: 15), "the demo list")
+        theo.tap()
+
+        let row = element(labelBeginsWith: "Theo Marsh. Voice message")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the voice bubble")
+        let transcriptButton = app.buttons["voice-transcript-button"]
+        XCTAssertTrue(transcriptButton.waitForExistence(timeout: 5), "the transcript button")
+        XCTAssertTrue(["Show Transcript", "Hide Transcript"].contains(transcriptButton.label), "a named button, not the symbol's name")
+
+        // A transcript already kept on this device opens by itself; otherwise the button asks
+        // for one. The iOS Simulator has no on-device speech model (SpeechTranscriber.isAvailable
+        // is false there), so a fresh simulator gets the "isn't available" message instead.
+        let unavailable = "On-device transcription isn't available on this device."
+        let settled = NSPredicate(format: "value BEGINSWITH 'Transcript:' OR value BEGINSWITH %@", unavailable)
+        Thread.sleep(forTimeInterval: 1.0)
+        if !((row.value as? String) ?? "").hasPrefix("Transcript:") { transcriptButton.tap() }
+        let result = XCTWaiter.wait(for: [expectation(for: settled, evaluatedWith: row)], timeout: 180)
+        let value = (row.value as? String) ?? ""
+        print("voice transcript value: \(value)")
+        XCTAssertEqual(result, .completed, "the transcript, or why there is none (the bubble says: \(value))")
+        let transcribed = value.hasPrefix("Transcript:")
+        if transcribed {
+            XCTAssertTrue(value.localizedCaseInsensitiveContains("landlord"), "what Theo said: \(value)")
+        }
+        XCTAssertEqual(transcriptButton.label, "Hide Transcript")
+
+        // Play, then tap the pill round 1× → 1.25× → 1.5× → 2× → 1× (the speed is remembered
+        // between runs) until it says 1.5×, while the clip plays.
+        // The play circle, on the controls row (a tap on the text below does not play).
+        let audio = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Audio message'")).firstMatch
+        let controlsY = transcriptButton.frame.midY - audio.frame.minY
+        audio.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 26, dy: controlsY)).tap()
+        let pill = app.descendants(matching: .any)["voice-speed-pill"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 5), "the speed pill appears while it plays")
+        let cycle = ["1×", "1.25×", "1.5×", "2×"].map { "Playback speed \($0)" }
+        var taps = 0
+        while pill.label != cycle[2] && taps < 3 {
+            let before = pill.label
+            pill.tap()
+            taps += 1
+            XCTAssertEqual(pill.label, cycle[((cycle.firstIndex(of: before) ?? -1) + 1) % cycle.count], "the next speed after \(before)")
+        }
+        XCTAssertEqual(pill.label, "Playback speed 1.5×")
+        snap(transcribed ? "voice-playing-1.5x-transcript" : "voice-playing-1.5x-unavailable")
     }
 
     private func element(labelBeginsWith text: String) -> XCUIElement {

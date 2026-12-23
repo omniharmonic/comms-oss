@@ -9,6 +9,8 @@ public final class ThreadListStore {
     public private(set) var pinned: [CommsThread] = [] { didSet { if !patchingIndex { searchIndex = nil } } }
     public private(set) var threads: [CommsThread] = [] { didSet { if !patchingIndex { searchIndex = nil } } }
     public private(set) var isLoading = false
+    /// The server has answered at least once (before that, an empty list means "not known yet").
+    public private(set) var hasLoaded = false
     public private(set) var error: String?
     /// The cursor for the next page; nil when the list is complete.
     public private(set) var nextCursor: String?
@@ -418,6 +420,7 @@ public final class ThreadListStore {
     }
 
     @ObservationIgnored private let backend: any ChatBackend
+    @ObservationIgnored private let cache: ThreadListCache?
     /// Bumped by every `load()`: answers for an older generation (filter changed, reset) are dropped.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var isLoadingMore = false
@@ -431,8 +434,13 @@ public final class ThreadListStore {
 
     /// - Parameter refetchDelay: how long `thread.updated` events are collected before the
     ///   threads they name are refetched (once each).
-    public init(backend: any ChatBackend, refetchDelay: Duration = .milliseconds(300), searchDebounce: Duration = .milliseconds(150)) {
+    public init(backend: any ChatBackend, refetchDelay: Duration = .milliseconds(300), searchDebounce: Duration = .milliseconds(150), cache: ThreadListCache? = nil) {
         self.backend = backend
+        self.cache = cache
+        // The last visit's rows at once; `load()` replaces them.
+        let remembered = cache?.threads() ?? []
+        pinned = Self.pinOrdered(remembered.filter(\.pinned))
+        threads = remembered.filter { !$0.pinned }
         self.searchDebounce = searchDebounce
         refetches = RefetchCoalescer(
             delay: refetchDelay,
@@ -454,13 +462,21 @@ public final class ThreadListStore {
             pinned = Self.pinOrdered(page.threads.filter(\.pinned))
             threads = page.threads.filter { !$0.pinned }
             nextCursor = page.next
+            hasLoaded = true
             if let id = openThreadID { markSeen(id) }
+            remember()
             if !searchTerm.isEmpty { mergeSearchResults() }
             scheduleBadgeRefresh()
         } catch {
             guard gen == generation, !(error is CancellationError) else { return }
             self.error = Self.describe(error)
         }
+    }
+
+    /// Keep the first screen for the next launch (after a load, and when the app is left).
+    public func remember() {
+        guard hasLoaded, filter == FilterState() else { return }
+        cache?.save(pinned + threads)
     }
 
     /// Fetch the next page and append the threads not already shown.
@@ -754,9 +770,27 @@ public final class ThreadListStore {
     public func showPage(_ index: Int) {
         guard pages.indices.contains(index) else { return }
         showsNeedsYou = false
-        guard filter.chatFolder != pages[index] else { return }
+        show(folder: .inbox, chatFolder: pages[index])
+    }
+
+    /// Show one of Comms' own folders (Unknown Senders, Archived…); the Filter By choices stay.
+    public func showSystemFolder(_ folder: CommsFolder) {
+        showsNeedsYou = false
+        show(folder: folder, chatFolder: nil)
+    }
+
+    /// The system folder on screen, and nothing else is (an owner folder, Needs You).
+    public func isShowing(_ folder: CommsFolder) -> Bool {
+        !showsNeedsYou && filter.chatFolder == nil && filter.folder == folder
+    }
+
+    private func show(folder: CommsFolder, chatFolder: String?) {
+        var next = filter
+        next.folder = folder
+        next.chatFolder = chatFolder
+        guard next != filter else { return }
         selectedIDs = []
-        filter.chatFolder = pages[index]
+        filter = next // once: every change of the filter loads the list
     }
 
     /// The next (+1) or previous (-1) page; false at either end.
@@ -936,7 +970,7 @@ public final class ThreadListStore {
     public var canPin: Bool { backend.pinsSupported }
 
     /// Pins in the owner's grid order; pins without an order (pinned elsewhere) last, newest first.
-    static func pinOrdered(_ list: [CommsThread]) -> [CommsThread] {
+    public static func pinOrdered(_ list: [CommsThread]) -> [CommsThread] {
         list.enumerated().sorted { a, b in
             switch (a.element.pinOrder, b.element.pinOrder) {
             case let (x?, y?) where x != y: return x < y

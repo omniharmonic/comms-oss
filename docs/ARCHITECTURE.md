@@ -7,7 +7,6 @@ Research this builds on (read these first):
 - [research/prism-inventory.md](research/prism-inventory.md): what Prism already does for messages, with file paths
 - [research/agent-inventory.md](research/agent-inventory.md): Matrix stack, bridges, triage and Omni guard in the agent repo
 - [research/native-tech-options.md](research/native-tech-options.md): Liquid Glass APIs, transcript engineering, Matrix SDK comparison, mautrix event shapes
-- [research/bluebubbles.md](research/bluebubbles.md): BlueBubbles capabilities, host choice, integration path
 - [research/apple-messages-ux-spec.md](research/apple-messages-ux-spec.md): the visual spec
 
 ## 1. Shape of the system
@@ -83,7 +82,7 @@ interface CommsSource {
 - **Live:** the ingest worker today polls `/sync` every 60 s. Switch it to **long-poll `/sync` (timeout 30 s)** inside the single existing ingest owner. One loop feeds both the vault writer (unchanged behaviour) and an in-process event bus that the comms projection consumes. **Do not run a second sync loop** (single-ingest-owner rule).
 - **Read markers:** `POST /rooms/{id}/receipt/m.read/{eventId}` and `m.fully_read` (the bridges relay these as remote read receipts where the network supports it).
 
-**BlueBubblesSource** (new, `apps/server/src/comms/sources/bluebubbles.ts`), designed in research/bluebubbles.md §4:
+**BlueBubblesSource** (new, `apps/server/src/comms/sources/bluebubbles.ts`):
 - REST to BlueBubbles on the Mini (bound to loopback). Password in Prism's encrypted secrets (`bluebubbles` secret, like `matrix`).
 - Webhooks into `POST /api/comms/hooks/bluebubbles`. These are treated only as hints: Prism re-fetches each message by GUID before trusting it. There is also a catch-up poll every 60 s and a stale-database watchdog.
 - **Conversation key:** chat GUID. 1:1 chats on iMessage and SMS for the same handle are merged into one conversation (macOS keeps them separate), and the outbound service is chosen per message.
@@ -213,6 +212,21 @@ Media tokens are bound to the device credential, so URLs can't be replayed from 
   Central enforcement denies everything else: vault passthrough, MCP, admin. This is a security-review item, as Omni's client was.
 - PrismKit: add `DeviceAuthConfiguration.commsNative` next to `.prismNative` / `.omniNative` (`swift/PrismKit/.../PKCE.swift:25-28`). Keychain store per origin. App lock with Face ID / Touch ID on launch is optional (owner setting).
 
+### 4.1 Links that open Comms
+
+Comms owns the `comms` URL scheme on macOS and iOS. Three shapes exist:
+
+- `comms://auth/callback`: the sign-in redirect. The system's sign-in session (`ASWebAuthenticationSession`) receives it; the app never reads it as a link.
+- `comms://thread/<thread id>`: opens that conversation (for another app such as Omni to offer "Open in Comms"). `<thread id>` is the Comms thread id as the API returns it (`th_` followed by 1–197 of `A–Z a–z 0–9 _ . : -`). For a Comms draft, that is the approval payload's `commsThreadId`.
+- `comms://thread/<thread id>/draft/<approval id>`: opens that conversation with that Omni draft in front ("Open in Comms" on an Omni draft card should show the proposed message, not only the chat). `<approval id>` is the Omni approval id (`apr_` followed by 1–96 of `A–Z a–z 0–9 _ -`). The conversation's draft bubble selects it and its review sheet opens over the conversation (`NeedsYouDetail`): Review & Send for a Comms draft; for a draft Comms does not decide (a Telegram, WhatsApp or Signal message proposed with only its Matrix room) the text read-only with Approve in Omni. A draft no longer waiting leaves a notice in the conversation.
+
+Rules for `comms://thread/…` (`CommsCore/CommsLink.swift`, tested in `CommsLinkTests`):
+
+- It only opens. It carries no text and no action. A link with a query, a fragment, a percent-escape, a user, a port or any other path than `/draft/<approval id>` is ignored whole, as is every other `comms://` link. The approval id only names which waiting draft to show; what is shown is the server's own listing of it.
+- It takes the same path as a tapped notification (`CommsPushCenter.pendingThreadID`): the signed-in window selects the conversation, in the existing window on the Mac. The transcript opens at its end, which is where a waiting Omni draft sits. A draft link hands its approval id to `OmniStore.focus(draft:in:)` on the way. Approve & Send still needs the owner's press and Face ID / Touch ID there; opening a draft never approves or sends it.
+- Signed out, the sign-in screen stays. The link is held in memory only and is gone when the app quits.
+- An id the server does not know opens what a stale notification opens: a conversation that fails to load. Nothing else happens.
+
 ## 5. Sending
 
 ### 5.1 Owner-typed (the owner's own action)
@@ -248,6 +262,8 @@ Omni → omni_propose(kind:'message', payload:{channel:{network,conversationRef,
   - Add the `imessage` executor.
   - `message` is already in `OMNI_EXECUTOR_KINDS` in production (checked 2026-11-21).
 - **Edit makes the draft owner-typed:** "Edit" moves the draft into the composer and marks the approval `revised`/discarded. What the owner then sends is their own action through 5.1. This is intentional and consistent with the hard line, because the owner sees and sends exact text.
+
+**Drafts decided elsewhere (2026-12-07).** A Comms draft can also be approved or cancelled in the Omni app, and Omni can withdraw a draft it replaces (status `cancelled`). The server sends Comms no event for that: the `comms-native` token cannot read Omni's change channel (`/api/omni/events`), and `/api/comms/stream` carries nothing for an approval decision. So Comms asks again (`OmniStore`): when the app comes to the front; when the Comms stream says anything about a conversation with a draft waiting (a draft approved elsewhere arrives there as a message); and every 20 seconds while Needs You, or a conversation showing a waiting draft, is on screen and the app is in front. A draft that the pending list no longer holds is removed from Needs You and from its conversation. Deciding a draft that was settled elsewhere (`409 already_decided` / `in_progress`, `404`, `410 expired`) removes it with one plain sentence; the decision is not retried, so nothing can be sent twice. If Prism later appends a Comms stream event when a Comms draft is decided (for example `thread.updated` with reason `omni`, which Comms already acts on), the removal becomes immediate and the timer is only a fallback.
 
 ## 6. Omni tag-in
 
@@ -332,7 +348,7 @@ Apps/ (XcodeGen) — CommsMac, CommsiOS (iPhone + iPad), CommsNSE (Phase 2)
 1. **Install** BlueBubbles Server ≥ v1.9.12 on the Mini.
    - SIP stays on. Messages is already signed in.
    - Bind the API to loopback.
-   - Grant Full Disk Access and Accessibility. Tahoe 27.2 moved the Accessibility pane; see research §1.
+   - Grant Full Disk Access and Accessibility. Tahoe 27.2 moved the Accessibility pane;.
 2. **Agent guard, same change** (agent repo `hermes/plugins/omni-bridge/guard_table.py`):
    - block agent network access to the BlueBubbles port;
    - treat the BlueBubbles config dir and password as secrets;

@@ -28,6 +28,8 @@ public struct MessageBubble: View {
     @Environment(\.reactionBadgeTap) private var badgeTap
     @Environment(\.bubbleContentReporter) private var reporter
     @Environment(\.sendActions) private var sendActions
+    @Environment(\.linkPreviews) private var linkPreviews
+    @Environment(\.voiceTranscripts) private var voiceTranscripts
 
     public init(message: CommsMessage, position: RunPosition, isGroup: Bool) {
         self.message = message
@@ -51,6 +53,19 @@ public struct MessageBubble: View {
         // A message is never compressible: a parent offering less height than it needs gets
         // the full height anyway, so the background can never shrink under its text (F1).
         .fixedSize(horizontal: false, vertical: true)
+        // A known sender's link (`link.auto`) loads by itself, once (the store de-duplicates).
+        .task(id: message.id) {
+            if let link = message.link, link.auto, message.linkPreviews.isEmpty, message.email == nil {
+                await linkPreviews?.load(message, tap: false)
+            }
+        }
+    }
+
+    /// What Prism fetched for `message.link` (nil until it is ready, or when there is none).
+    var fetchedPreview: CommsLinkPreview? {
+        guard message.linkPreviews.isEmpty, message.email == nil, message.link != nil,
+              case .ready(let p)? = linkPreviews?.entry(for: message.id) else { return nil }
+        return p
     }
 
     // MARK: Layout
@@ -101,11 +116,24 @@ public struct MessageBubble: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.accessibilityLabel(for: message, selfIDs: selfIDs))
+        // A shown voice transcript is read after the label.
+        .accessibilityValue(Self.transcriptAccessibilityValue(voiceTranscripts))
         // The combined label hides the children's own actions, so the row carries them:
         // "Open photo" (Quick Look) and "Open link …" for every picture and link.
         .accessibilityActions {
             ForEach(Self.accessibilityActions(for: message), id: \.self) { action in
                 Button(action.name) { action.perform() }
+            }
+            // Voice messages: "Playback speed 1×" while one plays, "Show / Hide transcript".
+            if message.attachments.contains(where: { VoicePlayer.shared.isCurrent($0) }) {
+                Button("Playback speed \(VoicePlayer.shared.speed.label)") { VoicePlayer.shared.cycleSpeed() }
+            }
+            if VoiceTranscriptStore.shared.isEnabled, !message.redacted {
+                ForEach(voiceAttachments, id: \.key) { item in
+                    Button(voiceTranscripts[item.key]?.expanded == true ? "Hide transcript" : "Show transcript") {
+                        VoiceTranscriptStore.shared.toggle(key: item.key, attachment: item.attachment)
+                    }
+                }
             }
             // Email: "View Full Email" (the bubble's own button is inside the combined element).
             if let email = message.email, EmailBubbleText.offersFullEmail(email, body: message.body),
@@ -116,6 +144,29 @@ public struct MessageBubble: View {
         // After the accessibility element: VoiceOver's frame hugs the bubbles (as in Messages),
         // not the whole row.
         .frame(maxWidth: .infinity, alignment: outgoing ? .trailing : .leading)
+    }
+
+    /// The transcript key of a voice / audio attachment of this message (nil for other kinds).
+    func transcriptKey(for a: CommsAttachment) -> String? {
+        guard VoiceTranscriptKey.isTranscribable(a), let i = message.attachments.firstIndex(of: a) else { return nil }
+        return VoiceTranscriptKey.make(messageID: message.id, index: i)
+    }
+
+    struct VoiceItem { let key: String; let attachment: CommsAttachment }
+
+    var voiceAttachments: [VoiceItem] {
+        message.attachments.indices.compactMap { i in
+            let a = message.attachments[i]
+            return VoiceTranscriptKey.isTranscribable(a) ? VoiceItem(key: VoiceTranscriptKey.make(messageID: message.id, index: i), attachment: a) : nil
+        }
+    }
+
+    static func transcriptAccessibilityValue(_ displays: [String: VoiceTranscriptDisplay]) -> String {
+        displays.keys.sorted().compactMap { key in
+            guard let d = displays[key], d.expanded, let state = d.state else { return nil }
+            let v = VoiceBubble.accessibilityValue(state)
+            return v.isEmpty ? nil : v
+        }.joined(separator: ". ")
     }
 
     enum Part {
@@ -135,14 +186,15 @@ public struct MessageBubble: View {
             out.append(.email(email))
             return out + message.linkPreviews.map(Part.preview)
         }
+        let previews = message.linkPreviews + (fetchedPreview.map { [$0] } ?? [])
         if let body = message.body, !body.plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             if body.jumboEmoji {
                 out.append(.jumbo(body.plain))
-            } else if !message.linkPreviews.contains(where: { LinkPreviewCard.isBareURL(body.plain, of: $0) }) {
+            } else if !previews.contains(where: { LinkPreviewCard.isBareURL(body.plain, of: $0) }) {
                 out.append(.text(body))
             }
         }
-        out += message.linkPreviews.map(Part.preview)
+        out += previews.map(Part.preview)
         if out.isEmpty, let body = message.body { out.append(.text(body)) }
         return out
     }
@@ -151,7 +203,7 @@ public struct MessageBubble: View {
     private func partView(_ part: Part, tail: Bool) -> some View {
         switch part {
         case .attachment(let a):
-            MediaBubble(a, fill: fill, tail: tail)
+            MediaBubble(a, fill: fill, tail: tail, transcriptKey: transcriptKey(for: a))
         case .email(let e):
             EmailBubbleText(message: message, email: e, outgoing: outgoing, tail: tail, fill: fill)
         case .text(let t):

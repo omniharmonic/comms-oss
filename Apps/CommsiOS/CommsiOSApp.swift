@@ -9,7 +9,8 @@ import UserNotifications
 
 /// Comms for iPhone and iPad — Phase 1, read-only. Sign in to a Prism server (the browser leg
 /// is `ASWebAuthenticationSession` with the `comms://auth/callback` redirect, which the
-/// session receives directly: no URL type is registered), then the
+/// session receives directly; the registered `comms` URL type serves only the
+/// `comms://thread/<id>` link, `CommsLink`), then the
 /// conversation list and transcripts, kept live by the server's event stream. Nothing is
 /// ever sent from this build.
 ///
@@ -51,9 +52,10 @@ struct CommsiOSApp: App {
             ready: { session in
                 AnyView(Group {
                     if let backend = session.backend {
-                        PhoneMainView(backend: backend, onSignOut: {
+                        PhoneMainView(backend: backend, drafts: session.drafts, listCache: session.listCache, onSignOut: {
                             Task {
                                 await session.signOut()
+                                RootView.forgetLocalContent()
                                 try? await UNUserNotificationCenter.current().setBadgeCount(0) // review M4
                             }
                         })
@@ -82,10 +84,16 @@ struct CommsiOSApp: App {
 /// notification names. Demo / UI-test runs ask nothing (no permission alert in tests).
 final class CommsiOSDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        #if DEBUG
-        if DemoMode.isEnabled { return true }
-        #endif
         let center = UNUserNotificationCenter.current()
+        #if DEBUG
+        if DemoMode.isEnabled {
+            if DemoMode.notifications {
+                center.delegate = self
+                center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+            }
+            return true
+        }
+        #endif
         center.delegate = self
         Task { @MainActor in
             let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
@@ -101,14 +109,17 @@ final class CommsiOSDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {}
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+    // Completion-handler variants, not `async`: the `async` ones' compiler-made thunk calls
+    // UIKit's completion handler off the main thread, which crashed every tap that reached a
+    // backgrounded app (see `NotificationTap.deliver`).
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let info = response.notification.request.content.userInfo
-        let type = info["type"] as? String
-        let thread = info["threadId"] as? String
-        await MainActor.run { CommsPushCenter.shared.handleTap(userInfo: ["type": type as Any, "threadId": thread as Any]) }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
+        NotificationTap.deliver(userInfo: response.notification.request.content.userInfo,
+                                route: { CommsPushCenter.shared.handleTap($0) }, completion: completionHandler)
     }
 }

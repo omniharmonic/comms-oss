@@ -10,7 +10,8 @@ import Security
 /// - the APNs device token (from the delegate) is registered with the server once a signed-in
 ///   backend is known (whichever arrives second triggers it), with this build's APNs
 ///   environment;
-/// - a tapped notification names a thread: `pendingThreadID` until the window opens it;
+/// - a tapped notification names a thread: `pendingThreadID` until the window opens it (a
+///   `comms://thread/<id>` link from another app asks the same way, `open(link:)`);
 /// - the app badge follows the list's "Needs attention" unread count.
 ///
 /// Nothing here reads or logs notification content.
@@ -20,6 +21,9 @@ public final class CommsPushCenter {
 
     /// The thread a tapped notification asked for (the window clears it once opened).
     public var pendingThreadID: String?
+    /// The Omni draft a `comms://thread/<id>/draft/<approval id>` link asked to show in
+    /// `pendingThreadID` (the window hands it to `OmniStore.focus(draft:in:)` as it opens it).
+    public var pendingDraftID: String?
     /// Whether the server will push to this device (after a registration).
     public private(set) var serverPushEnabled: Bool?
     /// The system permission (nil = not asked yet).
@@ -57,8 +61,28 @@ public final class CommsPushCenter {
 
     /// A notification was tapped: its payload's `threadId` (ids only — never content).
     public func handleTap(userInfo: [AnyHashable: Any]) {
-        guard (userInfo["type"] as? String) == "comms.message", let id = userInfo["threadId"] as? String, !id.isEmpty, id.count <= 200 else { return }
+        handleTap(NotificationTap(userInfo: userInfo))
+    }
+
+    /// A tapped notification, already reduced (see `NotificationTap`): anything that is not a
+    /// well-formed `comms.message` opens nothing.
+    public func handleTap(_ tap: NotificationTap) {
+        guard let id = tap.threadID else { return }
+        pendingDraftID = nil
         pendingThreadID = id
+    }
+
+    /// Another app opened a link (`CommsLink`): a well-formed `comms://thread/<id>` asks for that
+    /// conversation exactly as a tapped notification does, and `…/draft/<approval id>` also for
+    /// that Omni draft to be shown in it; anything else is ignored. Held in memory only, until a
+    /// signed-in window opens it (signed out, the sign-in screen stays and the link is gone with
+    /// this launch).
+    @discardableResult
+    public func open(link url: URL) -> Bool {
+        guard let target = CommsLink.target(from: url) else { return false }
+        pendingDraftID = target.draftID
+        pendingThreadID = target.threadID
+        return true
     }
 
     /// The app came back to the foreground: send the registration again (it may have failed

@@ -28,7 +28,9 @@ public struct PhoneTranscriptView: View {
     @State private var dropInbox = ComposerDropInbox()
     @Environment(\.mediaLoader) private var mediaLoader
     @Environment(\.avatarLoader) private var avatarLoader
-    @Environment(\.bubbleMetrics) private var metrics
+    @Environment(\.bubbleMetrics) private var baseMetrics
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
+    private var metrics: BubbleMetrics { baseMetrics.textScaled(by: textScale) }
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.omniStore) private var omni
     @Environment(\.openConversation) private var openConversation
@@ -54,7 +56,10 @@ public struct PhoneTranscriptView: View {
                 mediaLoader: mediaLoader,
                 avatarLoader: avatarLoader,
                 sendActions: .store(store),
+                linkPreviews: store.linkPreviews,
                 interactions: .store(store, omni: omni),
+                // Read here so a transcript opening or arriving re-lays out its row.
+                voiceRevision: VoiceTranscriptStore.shared.revision,
                 onNeedsOlder: { Task { await store.loadOlder() } }
             )
             // Vertical only: on iPad the sidebar is the detail's leading safe area.
@@ -118,7 +123,7 @@ public struct PhoneTranscriptView: View {
             if !options.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        CallMenuItems(options: options.filter { $0.kind == .video } + options.filter { $0.kind == .audio } + options.filter { $0.kind == .app })
+                        CallMenuItems(options: CallRoutes.toolbar(options))
                     } label: { Image(systemName: "video") }
                         .accessibilityLabel("FaceTime")
                         .accessibilityHint("Shows ways to call")
@@ -152,8 +157,8 @@ public struct PhoneTranscriptView: View {
 
     @ViewBuilder private var placeholder: some View {
         if store.rows.isEmpty {
-            if store.isLoading {
-                ProgressView()
+            if store.isLoading || !store.hasStartedLoading {
+                QuietProgress(controlSize: .regular)
             } else if store.sourceError == nil, store.loadError == nil, !store.isStalled {
                 Text("No Messages").font(.callout).foregroundStyle(.secondary)
             }
@@ -226,7 +231,11 @@ struct PhoneTranscriptHost: UIViewControllerRepresentable {
     let mediaLoader: MediaLoader
     let avatarLoader: AvatarLoader?
     let sendActions: SendActions
+    let linkPreviews: LinkPreviewStore?
     let interactions: MessageInteractions
+    /// `VoiceTranscriptStore.revision`: a change re-applies the rows (transcripts are part of
+    /// each row's layout context).
+    let voiceRevision: Int
     let onNeedsOlder: () -> Void
 
     func makeUIViewController(context: Context) -> PhoneTranscriptController {
@@ -238,6 +247,8 @@ struct PhoneTranscriptHost: UIViewControllerRepresentable {
     func updateUIViewController(_ c: PhoneTranscriptController, context: Context) {
         c.onNeedsOlder = onNeedsOlder
         c.sendActions = sendActions
+        c.linkPreviews = linkPreviews
+        c.voiceTranscripts = .shared
         c.interactions = interactions
         c.configure(isGroup: isGroup, metrics: metrics, selfSenderIDs: selfSenderIDs, mediaLoader: mediaLoader, avatarLoader: avatarLoader)
         c.setInsets(top: topInset, bottom: bottomInset)

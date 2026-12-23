@@ -225,6 +225,7 @@ struct MediaViewerModifier: ViewModifier {
             .onAppear {
                 viewer.register(id)
                 VoicePlayer.shared.fetcher = fetcher
+                VoiceTranscriptStore.shared.fetcher = fetcher
             }
             .onDisappear {
                 viewer.unregister(id)
@@ -251,6 +252,7 @@ struct MediaViewerModifier: ViewModifier {
             .onAppear {
                 viewer.register(id)
                 VoicePlayer.shared.fetcher = fetcher
+                VoiceTranscriptStore.shared.fetcher = fetcher
             }
             .quickLookPreview($fileURL)
             .onChange(of: fileURL) { old, new in

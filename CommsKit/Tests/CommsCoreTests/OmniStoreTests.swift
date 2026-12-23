@@ -3,6 +3,7 @@ import CommsTestSupport
 import Foundation
 import OmniClient
 import PrismModels
+import PrismTransport
 @testable import CommsCore
 import XCTest
 
@@ -176,5 +177,256 @@ final class OmniStoreTests: XCTestCase {
         XCTAssertFalse(ok)
         XCTAssertTrue(backend.omni.decisions.isEmpty, "refused before anything is decided")
         XCTAssertTrue(backend.sendCalls.isEmpty)
+    }
+
+    // MARK: Media drafts (Omni media in Comms)
+
+    static let picture = CommsMedia(kind: "image", token: "tok_pic", mime: "image/png", w: 1024, h: 768, size: 210_000)
+    static let video = CommsMedia(kind: "video", token: "tok_vid", mime: "video/mp4", w: 1280, h: 720, durationMs: 12_000, size: 4_200_000)
+
+    func testMediaDraftAndNoteExposeTheirMedia() async throws {
+        let (store, backend) = try make()
+        let d = backend.omni.addMediaDraft(threadID: th, caption: "The trail at sunset", media: Self.picture)
+        let second = CommsMedia(kind: "image", token: "tok_pic2", mime: "image/jpeg", w: 800, h: 800, size: 90_000)
+        backend.omni.setNote(threadID: th, text: "I made two versions.", media: [Self.picture, second])
+        await store.load(th)
+        XCTAssertEqual(CommsDraft(d)?.hasMedia, true)
+        XCTAssertEqual(store.media(for: d.id), Self.picture, "the picture of the pending draft")
+        XCTAssertNil(store.media(for: "apr_unknown"))
+        XCTAssertEqual(store.replyMedia(th), [Self.picture, second], "the note's pictures")
+        XCTAssertEqual(store.replyMedia("th_other"), [])
+    }
+
+    func testMediaOnlyDraftIsApprovedAndNoCaptionNoticeIsShown() async throws {
+        let (store, backend) = try make()
+        let d = backend.omni.addMediaDraft(threadID: th, caption: "", media: Self.video)
+        await store.load(th)
+        XCTAssertEqual(CommsDraft(d)?.body, "")
+        let ok = await store.approve(d, threadID: th)
+        XCTAssertTrue(ok, "an empty caption is fine with a picture")
+        XCTAssertEqual(backend.omni.decisions.map(\.decision), ["send"])
+        XCTAssertEqual(backend.omni.decisions.first?.digest, d.digest)
+        XCTAssertEqual(backend.omni.mediaSends, [d.id])
+        XCTAssertTrue(backend.sendCalls.isEmpty, "no caption, no text message")
+        XCTAssertNil(store.notices[th], "nothing to type: there was no caption")
+    }
+
+    func testCaptionNotSentTellsHimToTypeIt() async throws {
+        let (store, backend) = try make()
+        backend.omni.setCaptionFailure("http_422")
+        let d = backend.omni.addMediaDraft(threadID: th, caption: "The trail at sunset", media: Self.picture)
+        await store.load(th)
+        let ok = await store.approve(d, threadID: th)
+        XCTAssertTrue(ok, "the picture is out: the draft is sent")
+        XCTAssertEqual(store.notices[th]?.text, "Picture sent. The caption wasn't — type it yourself.")
+    }
+
+    func testCaptionOutcomeUnknownDoesNotSayTypeIt() async throws {
+        let (store, backend) = try make()
+        backend.omni.setCaptionFailure("executor_error")
+        let d = backend.omni.addMediaDraft(threadID: th, caption: "The trail at sunset", media: Self.picture)
+        await store.load(th)
+        _ = await store.approve(d, threadID: th)
+        let text = try XCTUnwrap(store.notices[th]?.text)
+        XCTAssertFalse(text.localizedCaseInsensitiveContains("type it"), "it may have gone out: never ask him to send it again")
+    }
+
+    func testCaptionSentShowsNoNotice() async throws {
+        let (store, backend) = try make()
+        let d = backend.omni.addMediaDraft(threadID: th, caption: "The trail at sunset", media: Self.picture)
+        await store.load(th)
+        let ok = await store.approve(d, threadID: th)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(backend.sendCalls.map(\.text), ["The trail at sunset"])
+        XCTAssertNil(store.notices[th])
+    }
+
+    func testMediaDraftWhosePictureIsUnknownIsNotApproved() async throws {
+        let (store, backend) = try make()
+        let d = backend.omni.addMediaDraft(threadID: th, caption: "Look", media: Self.picture, listMedia: false)
+        await store.load(th)
+        let ok = await store.approve(d, threadID: th)
+        XCTAssertFalse(ok, "he never saw the picture")
+        XCTAssertTrue(backend.omni.decisions.isEmpty)
+        XCTAssertEqual(store.notices[th]?.text, "This picture isn't loaded. Review it again before sending.")
+    }
+
+    func testVideoDraftWhoseVideoIsUnknownSaysVideo() async throws {
+        let (store, backend) = try make()
+        let video = CommsMedia(kind: "video", token: "tok_vid", mime: "video/mp4", w: 1280, h: 720, durationMs: 12_000, size: 4_200_000)
+        let d = backend.omni.addMediaDraft(threadID: th, caption: "", media: video, listMedia: false)
+        await store.load(th)
+        XCTAssertTrue(d.draftMediaIsVideo)
+        let ok = await store.approve(d, threadID: th)
+        XCTAssertFalse(ok)
+        XCTAssertTrue(backend.omni.decisions.isEmpty)
+        XCTAssertEqual(store.notices[th]?.text, "This video isn't loaded. Review it again before sending.")
+    }
+
+    // MARK: Drafts decided elsewhere (owner 2026-12-06: a draft rejected in the Omni app "stayed
+    // stuck" in Comms; since Prism #269 the Omni app can also approve or cancel a Comms draft)
+
+    /// What the Omni app does: the same decide route, another key.
+    private func decideElsewhere(_ backend: FixtureBackend, _ d: Approval, _ decision: ApprovalDecisionKind) async throws {
+        _ = try await backend.decide(draft: d, decision, feedback: nil, idempotencyKey: .random())
+    }
+
+    func testComingToTheFrontDropsADraftDecidedElsewhere() async throws {
+        let (store, backend) = try make()
+        let d = backend.omni.addDraft(threadID: th, body: "Thursday works")
+        await store.load(th)
+        await store.loadNeedsYou()
+        XCTAssertEqual(store.needsYou.map(\.id), [d.id])
+        XCTAssertNil(store.setActive(true), "already in front: nothing to do")
+        XCTAssertNil(store.setActive(false))
+        try await decideElsewhere(backend, d, .cancel)
+        XCTAssertEqual(store.drafts(th).map(\.id), [d.id], "not told yet")
+        await store.setActive(true)?.value
+        XCTAssertTrue(store.needsYou.isEmpty)
+        XCTAssertTrue(store.drafts(th).isEmpty, "the conversation's bubble goes too")
+        XCTAssertTrue(backend.sendCalls.isEmpty)
+    }
+
+    func testNeedsYouReloadAlsoClearsTheConversationsBubble() async throws {
+        let (store, backend) = try make()
+        let d = backend.omni.addDraft(threadID: th, body: "Thursday works")
+        await store.load(th)
+        try await decideElsewhere(backend, d, .cancel)
+        await store.loadNeedsYou()
+        XCTAssertTrue(store.drafts(th).isEmpty)
+    }
+
+    func testTimersRefreshOnlyWhileOnScreenAndInFront() async throws {
+        let backend = try FixtureBackend()
+        backend.upsertThread(FixtureMessages.thread(id: th, title: "Alex"))
+        backend.omni.setAvailable(true)
+        let store = OmniStore(backend: backend, presence: FixedPresence(true), pollInterval: .milliseconds(10), maxPolls: 50, refreshInterval: .milliseconds(20))
+        let d = backend.omni.addDraft(threadID: th, body: "Thursday works")
+        await store.load(th)
+        await store.loadNeedsYou()
+        // Not in front: the timers ask nothing.
+        store.setActive(false)
+        let page = Task { await store.keepNeedsYouFresh() }
+        let transcript = Task { await store.keepFresh(self.th) }
+        try await decideElsewhere(backend, d, .cancel)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(store.needsYou.map(\.id), [d.id])
+        XCTAssertEqual(store.drafts(th).map(\.id), [d.id])
+        page.cancel(); transcript.cancel()
+        await page.value; await transcript.value
+
+        // In front, the conversation on screen: its timer alone clears both.
+        let d2 = backend.omni.addDraft(threadID: th, body: "Friday then")
+        await store.setActive(true)?.value
+        XCTAssertEqual(store.drafts(th).map(\.id), [d2.id])
+        let t2 = Task { await store.keepFresh(self.th) }
+        try await decideElsewhere(backend, d2, .send)
+        for _ in 0..<100 where !store.drafts(th).isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(store.drafts(th).isEmpty)
+        XCTAssertTrue(store.needsYou.isEmpty, "Needs You follows the conversation")
+        t2.cancel(); await t2.value
+
+        // Needs You on screen: its timer clears the page (and the bubble).
+        let d3 = backend.omni.addDraft(threadID: th, body: "Saturday")
+        await store.refresh()
+        XCTAssertEqual(store.needsYou.map(\.id), [d3.id])
+        let t3 = Task { await store.keepNeedsYouFresh() }
+        try await decideElsewhere(backend, d3, .cancel)
+        for _ in 0..<100 where !store.needsYou.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(store.needsYou.isEmpty)
+        t3.cancel(); await t3.value
+    }
+
+    func testAStreamEventOnAConversationWithADraftReadsItAgain() async throws {
+        let (store, backend) = try make()
+        // No draft waiting: an ordinary event asks nothing.
+        await store.load(th)
+        XCTAssertNil(store.apply(CommsEvent(id: "e0", kind: .threadUpdated, payload: ["threadId": .string(th)])))
+        let d = backend.omni.addDraft(threadID: th, body: "Thursday works")
+        await store.load(th)
+        await store.loadNeedsYou()
+        // Approved in the Omni app: the message it sent arrives on the stream.
+        try await decideElsewhere(backend, d, .send)
+        await store.apply(CommsEvent(id: "e1", kind: .threadUpdated, payload: ["threadId": .string(th)]))?.value
+        XCTAssertTrue(store.drafts(th).isEmpty)
+        XCTAssertTrue(store.needsYou.isEmpty)
+        XCTAssertNil(store.apply(CommsEvent(id: "e2", kind: .threadUpdated, payload: ["threadId": "th_other"])), "a conversation this window never read")
+    }
+
+    func testADraftChangeInAConversationNeverOpenedReloadsNeedsYou() async throws {
+        let (store, backend) = try make()
+        await store.loadNeedsYou()
+        XCTAssertTrue(store.needsYou.isEmpty)
+        // Omni proposed a draft for a conversation this window has not read.
+        let d = backend.omni.addDraft(threadID: "th_other", body: "See you Friday")
+        await store.apply(CommsEvent(id: "o1", kind: .threadUpdated, payload: ["threadId": "th_other", "reason": "omni"]))?.value
+        XCTAssertEqual(store.needsYou.map(\.id), [d.id], "it is listed without opening the conversation or waiting for the timer")
+        // Decided elsewhere: gone again on the next such event.
+        try await decideElsewhere(backend, d, .cancel)
+        await store.apply(CommsEvent(id: "o2", kind: .threadUpdated, payload: ["threadId": "th_other", "reason": "omni"]))?.value
+        XCTAssertTrue(store.needsYou.isEmpty)
+        // Any other event about a conversation never read still asks nothing.
+        XCTAssertNil(store.apply(CommsEvent(id: "o3", kind: .threadUpdated, payload: ["threadId": "th_other", "reason": "tidy"])))
+        XCTAssertNil(store.apply(CommsEvent(id: "o4", kind: .threadUpdated, payload: ["threadId": "th_other"])))
+    }
+
+    func testApprovingADraftDecidedElsewhereRemovesItAndSendsNothing() async throws {
+        let (store, backend) = try make()
+        let d = backend.omni.addDraft(threadID: th, body: "Thursday works")
+        await store.load(th)
+        await store.loadNeedsYou()
+        try await decideElsewhere(backend, d, .cancel)
+        let sent = await store.approve(d, threadID: th)
+        XCTAssertFalse(sent)
+        XCTAssertTrue(backend.sendCalls.isEmpty, "nothing is sent, and nothing is retried")
+        XCTAssertTrue(store.drafts(th).isEmpty)
+        XCTAssertTrue(store.needsYou.isEmpty)
+        XCTAssertEqual(store.notices[th]?.text, "This draft was already handled. Check the conversation before writing it again.")
+        XCTAssertTrue(store.deciding.isEmpty)
+    }
+
+    func testWhichServerAnswersMeanSettledElsewhere() {
+        func failure(_ status: Int, _ code: String) -> ServerFailure { ServerFailure(status: status, code: code, detail: nil, body: Data()) }
+        for e in [PrismError.conflict(failure(409, "already_decided")), .conflict(failure(409, "in_progress")),
+                  .rejected(failure(404, "not_found")), .rejected(failure(410, "expired"))] {
+            XCTAssertTrue(OmniStore.isSettledElsewhere(e), "\(e)")
+            XCTAssertFalse(OmniStore.message(for: e).contains("went wrong"), "a plain sentence, not an error")
+        }
+        // The draft stays for these: he can still act on it.
+        for e in [PrismError.conflict(failure(409, "digest_mismatch")), .conflict(failure(409, "target_changed")),
+                  .rejected(failure(503, "executor_unavailable")), .unreachable("offline")] as [any Error] {
+            XCTAssertFalse(OmniStore.isSettledElsewhere(e), "\(e)")
+        }
+        XCTAssertFalse(OmniStore.isSettledElsewhere(CommsOmniError.disabled))
+    }
+
+    func testLiveBackendAsksForOmniMedia() {
+        XCTAssertEqual(PrismChatBackend.featureHeaders, ["X-Comms-Features": "omni-media"])
+    }
+
+    /// "Open in Comms" on an Omni draft card: the link's draft is shown in its conversation, once,
+    /// and showing it decides and sends nothing.
+    func testALinkedDraftIsShownOnceAndNothingIsDecided() async throws {
+        let (store, backend) = try make()
+        let mine = backend.omni.addDraft(threadID: th, body: "Thursday works")
+        let telegram = backend.omni.addProposal(kind: "message", payload: ["roomId": "!tg:example.org", "body": "On my way"], summary: "Reply to Sam")
+        store.focus(draft: mine.id, in: th)
+        XCTAssertNil(store.takeFocusedDraft(for: "th_other"), "another conversation's transcript does not take it")
+        XCTAssertEqual(store.takeFocusedDraft(for: th), mine.id)
+        XCTAssertNil(store.takeFocusedDraft(for: th), "shown once")
+        let shown = await store.waitingApproval(mine.id)
+        XCTAssertEqual(shown?.id, mine.id)
+        XCTAssertEqual(shown.flatMap(CommsDraft.init)?.body, "Thursday works", "the server's own text")
+        // A room-only draft (not a Comms draft) is still found, to be shown read-only.
+        let other = await store.waitingApproval(telegram.id)
+        XCTAssertEqual(other?.id, telegram.id)
+        XCTAssertNil(other.flatMap(CommsDraft.init))
+        // A draft no longer waiting: a notice, nothing else.
+        let gone = await store.waitingApproval("apr_gone")
+        XCTAssertNil(gone)
+        store.noteDraftGone(th)
+        XCTAssertNotNil(store.notices[th])
+        XCTAssertTrue(backend.omni.decisions.isEmpty, "showing a draft decides nothing")
+        XCTAssertTrue(backend.sendCalls.isEmpty, "and sends nothing")
     }
 }

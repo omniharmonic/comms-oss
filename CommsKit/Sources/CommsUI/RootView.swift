@@ -12,6 +12,8 @@ public struct RootView: View {
     @State private var originText: String
     @State private var session: Session?
     @State private var originError: String?
+    /// A saved sign-in is being checked at launch: the list as last seen, not the sign-in screen.
+    @State private var restoring: Bool
 
     public init(
         defaultOrigin: String = "https://prism.example.com",
@@ -22,6 +24,7 @@ public struct RootView: View {
         self.makeSession = makeSession
         self.ready = ready
         _originText = State(initialValue: Self.savedOrigin() ?? defaultOrigin)
+        _restoring = State(initialValue: Self.savedOrigin() != nil)
     }
 
     public var body: some View {
@@ -31,11 +34,18 @@ public struct RootView: View {
             } else if let session, session.isOffline {
                 // A saved sign-in the server could not confirm: Retry, never a new sign-in.
                 OfflineView(session: session, signOut: { signOut(session) })
+            } else if restoring {
+                // Until the saved sign-in is found (one frame), nothing that could be wrong.
+                if let session, session.state == .verifying { LaunchView(threads: session.listCache.threads()) } else { Color.clear }
             } else {
                 SignInView(originText: $originText, state: session?.state ?? .signedOut, originError: originError, signIn: signIn)
             }
         }
         .task { await restoreSaved() }
+        // `comms://thread/<id>` from another app (CommsLink): opens that conversation once signed
+        // in, in this window rather than a new one. Every other link is ignored.
+        .onOpenURL { CommsPushCenter.shared.open(link: $0) }
+        .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         // Back online (a successful Retry or restore): avatars that failed may load now.
         .onChange(of: session?.state == .ready) { _, ready in if ready { AvatarCache.shared.forgetFailures() } }
         #if os(macOS)
@@ -45,6 +55,7 @@ public struct RootView: View {
     }
 
     private func restoreSaved() async {
+        defer { restoring = false }
         guard session == nil, let saved = Self.savedOrigin(), let origin = try? ServerOrigin(saved) else { return }
         let s = makeSession(origin)
         session = s
@@ -72,10 +83,17 @@ public struct RootView: View {
     private func signOut(_ s: Session) {
         Task {
             await s.signOut()
+            Self.forgetLocalContent()
             try? await UNUserNotificationCenter.current().setBadgeCount(0) // no badge for a signed-out app (M4)
             UserDefaults.standard.removeObject(forKey: Self.originKey)
             session = nil
         }
+    }
+
+    /// Transcripts belong to the signed-in account: none stay on the device after signing out.
+    /// (Drafts too: `Session.signOut` deletes them.) Every sign-out button calls this.
+    public static func forgetLocalContent() {
+        VoiceTranscriptStore.shared.clearAll()
     }
 
     private static let originKey = "comms.serverOrigin"
@@ -104,7 +122,7 @@ struct SignInView: View {
                     AppMark()
                         .padding(.top, 72)
                     Text("Welcome to Comms")
-                        .font(.system(size: 34, weight: .bold))
+                        .font(.largeTitle.bold())
                         .multilineTextAlignment(.center)
                         .padding(.top, 28)
                     Text("All your conversations — iMessage, WhatsApp, Telegram and more — from your Prism server.")
@@ -155,14 +173,14 @@ struct SignInView: View {
                         Text("Sign In").opacity(busy ? 0 : 1)
                         if busy { ProgressView().tint(.white) }
                     }
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity)
-                    .frame(height: 50)
                 }
                 .buttonStyle(.glassProminent)
+                .controlSize(.large)
                 .disabled(busy || originText.trimmingCharacters(in: .whitespaces).isEmpty)
                 .accessibilityIdentifier("sign-in-button")
-                Text("You'll sign in with your Prism account in a secure browser sheet. Comms only reads your messages; it never sends.")
+                Text("You'll sign in with your Prism account in a secure browser sheet.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -182,16 +200,31 @@ struct SignInView: View {
     #else
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "message.fill").font(.system(size: 44)).foregroundStyle(.tint)
-            Text("Comms").font(.largeTitle.weight(.semibold))
-            TextField("Server", text: $originText)
+            AppMark()
+            VStack(spacing: 6) {
+                Text("Welcome to Comms").font(.largeTitle.bold())
+                Text("All your conversations — iMessage, WhatsApp, Telegram and more — from your Prism server.")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: 360)
+            .padding(.bottom, 8)
+            TextField("Server", text: $originText, prompt: Text("https://prism.example.com"))
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
                 .frame(maxWidth: 320)
                 .onSubmit(signIn)
             Button(action: signIn) {
-                if busy { ProgressView().controlSize(.small) } else { Text("Sign In") }
+                // The button keeps its size while it works.
+                ZStack {
+                    Text("Sign In").opacity(busy ? 0 : 1)
+                    if busy { ProgressView().controlSize(.small) }
+                }
+                .frame(maxWidth: .infinity)
             }
+            .controlSize(.large)
+            .frame(maxWidth: 320)
             .keyboardShortcut(.defaultAction)
             .disabled(busy)
             if let message { Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
@@ -210,7 +243,6 @@ struct SignInView: View {
         #else
         case .signingIn: return "Finish signing in in your browser."
         #endif
-        case .verifying: return "Checking the server…"
         case .failed(let m): return m
         default: return nil
         }
@@ -234,14 +266,17 @@ struct OfflineView: View {
     var body: some View {
         VStack(spacing: 14) {
             Image(systemName: "wifi.slash").font(.system(size: 40)).foregroundStyle(.secondary)
-            Text("Offline").font(.title2.weight(.semibold))
-            Text("\(message) Your sign-in is kept; Comms will try again.")
+            Text("You're Offline").font(.title2.weight(.semibold))
+            Text("\(message) Comms keeps trying.")
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .frame(maxWidth: 340)
             Button {
                 Task { await session.retry() }
             } label: {
-                if session.isRetrying { ProgressView().controlSize(.small) } else { Text("Retry") }
+                ZStack {
+                    Text("Try Again").opacity(session.isRetrying ? 0 : 1)
+                    if session.isRetrying { ProgressView().controlSize(.small) }
+                }
             }
             .keyboardShortcut(.defaultAction)
             .disabled(session.isRetrying)

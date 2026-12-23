@@ -68,7 +68,10 @@ public enum DemoThreads {
         var heic: [String: Any] = FixtureMessages.image(token: Self.heicToken, w: 640, h: 480)
         heic["mime"] = "image/heic"
         heic["name"] = "IMG_0420.HEIC"
-        let voice: [String: Any] = ["kind": "voice", "mime": "audio/ogg", "durationMs": 42_000, "mediaToken": "demo-voice"]
+        // A real, short clip (Fixtures/demo-voice.m4a, a synthetic macOS voice) so demo mode can play the
+        // voice note, change its speed and transcribe it. Declared Opus, as WhatsApp sends it; the
+        // bytes are the AAC rendition the server's `?format=m4a` answers.
+        let voice: [String: Any] = ["kind": "voice", "mime": "audio/ogg", "durationMs": 9_700, "mediaToken": Self.voiceToken]
         let pdf: [String: Any] = ["kind": "file", "mime": "application/pdf", "name": "lease-renewal.pdf", "size": 182_000, "mediaToken": "demo-file"]
 
         let specs: [Spec] = [
@@ -236,10 +239,15 @@ public enum DemoThreads {
     static let heicToken = "demo-photo-heic"
     static let heicData: Data? = Bundle.module.url(forResource: "demo-photo", withExtension: "heic", subdirectory: "Fixtures")
         .flatMap { try? Data(contentsOf: $0) }
+    /// The demo's voice note (Theo's thread): about ten seconds of a synthetic macOS voice, AAC.
+    static let voiceToken = "demo-voice"
+    static let voiceData: Data? = Bundle.module.url(forResource: "demo-voice", withExtension: "m4a", subdirectory: "Fixtures")
+        .flatMap { try? Data(contentsOf: $0) }
 
     static func media(_ token: String) -> Data? {
         let base = token.hasSuffix("_thumb") ? String(token.dropLast(6)) : token
         if base == heicToken { return heicData }
+        if base == voiceToken { return voiceData }
         guard let hue = photoHues[base] else { return nil }
         return png(hue: hue, landscape: base.hasPrefix("demo-photo"))
     }

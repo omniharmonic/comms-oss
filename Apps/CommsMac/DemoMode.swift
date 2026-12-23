@@ -1,8 +1,10 @@
 #if DEBUG
+import CommsClient
 import CommsCore
 import CommsTestSupport
 import CommsUI
 import AppKit
+import PrismAuth
 import SwiftUI
 
 /// DEBUG-only demo mode: `-CommsDemo YES` (or `COMMS_DEMO=1`) skips sign-in and runs the app
@@ -78,7 +80,10 @@ struct DemoWindow: View {
     @State private var demo = DemoController.shared
 
     var body: some View {
-        if let backend = demo.backend {
+        if DemoLaunch<MainWindow>.isEnabled {
+            DemoLaunch { session, backend in MainWindow(backend: backend, presence: FixedPresence(true), drafts: session.drafts, listCache: session.listCache) }
+                .preferredColorScheme(DemoMode.colorScheme)
+        } else if let backend = demo.backend {
             // The demo answers the Touch ID check itself (fixture data, nothing leaves the Mac).
             MainWindow(backend: backend, presence: FixedPresence(true), onSelectionChange: { demo.selectedThreadID = $0 })
                 // Top-trailing, left of the FaceTime circle: at the bottom it covered the
@@ -130,6 +135,42 @@ struct DemoCommands: Commands {
                 .keyboardShortcut("l", modifiers: [.control, .option, .command])
                 .disabled(!DemoMode.isEnabled)
         }
+    }
+}
+/// DEBUG only: `-CommsDemoLaunch <seconds>` starts the way a signed-in launch does (a saved server
+/// and sign-in, whose answer takes that long); `-CommsDemoOffline YES` answers that the server
+/// can't be reached; `-CommsDemoSignIn YES` starts signed out. Nothing touches the network or the
+/// keychain.
+struct DemoLaunch<Main: View>: View {
+    @ViewBuilder let main: (Session, any ChatBackend) -> Main
+
+    static var isEnabled: Bool { seconds != nil || UserDefaults.standard.bool(forKey: "CommsDemoOffline") || signedOut }
+    private static var signedOut: Bool { UserDefaults.standard.bool(forKey: "CommsDemoSignIn") }
+    private static var seconds: Double? { UserDefaults.standard.string(forKey: "CommsDemoLaunch").flatMap(Double.init) }
+
+    init(@ViewBuilder main: @escaping (Session, any ChatBackend) -> Main) {
+        self.main = main
+        if !Self.signedOut { UserDefaults.standard.register(defaults: ["comms.serverOrigin": "https://prism.example.com"]) }
+    }
+
+    /// `-CommsDemoRemembered YES`: a second launch, with the list of the last visit.
+    private static var cache: ThreadListCache {
+        let c = ThreadListCache()
+        if UserDefaults.standard.bool(forKey: "CommsDemoRemembered"), let b = try? DemoBackend.make() { c.save(b.currentThreads) }
+        return c
+    }
+
+    var body: some View {
+        RootView(defaultOrigin: "https://prism.example.com", makeSession: { origin in
+            let tokens = InMemoryTokenStore()
+            try? tokens.setToken("demo", for: origin)
+            return Session(origin: origin, store: tokens, backendFactory: { _ in
+                let b = try! DemoBackend.make()
+                if let s = Self.seconds { b.setCapabilitiesDelay(.seconds(s)) }
+                if UserDefaults.standard.bool(forKey: "CommsDemoOffline") { b.setCapabilities(.failure(URLError(.notConnectedToInternet))) }
+                return b
+            }, drafts: DraftStore(), listCache: Self.cache)
+        }, ready: { session in AnyView(Group { if let b = session.backend { main(session, b) } }) })
     }
 }
 #endif

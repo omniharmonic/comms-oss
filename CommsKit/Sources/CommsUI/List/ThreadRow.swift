@@ -9,6 +9,9 @@ public struct ThreadRow: View {
     let thread: CommsThread
     let isSelected: Bool
     let now: Date
+    @Environment(\.draftStore) private var drafts
+    /// Dynamic Type (always 1 on the Mac).
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
     @Environment(\.calendar) private var calendar
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
@@ -37,7 +40,7 @@ public struct ThreadRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(thread.title)
-                        .font(.system(size: ListMetrics.nameSize, weight: ListMetrics.nameWeight))
+                        .font(.system(size: ListMetrics.nameSize * scale, weight: ListMetrics.nameWeight))
                         .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -55,20 +58,20 @@ public struct ThreadRow: View {
                     }
                     Spacer(minLength: 6)
                     Text(time)
-                        .font(.system(size: ListMetrics.timeSize))
+                        .font(.system(size: ListMetrics.timeSize * scale))
                         .foregroundStyle(secondary)
                         .fixedSize()
                     if ListMetrics.showsChevron {
                         // Messages' disclosure chevron: 30 % label colour, 10 pt after the time.
                         Image(systemName: "chevron.forward")
                             .font(.system(size: ListMetrics.chevronSize, weight: .semibold))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.7)) : AnyShapeStyle(.tertiary))
                             .padding(.leading, ListMetrics.chevronGap - 4)
                             .accessibilityHidden(true)
                     }
                 }
-                Self.preview(thread.lastMessage, primary: Color.primary)
-                    .font(.system(size: ListMetrics.previewSize))
+                (draft.map { Self.draftPreview($0, primary: isSelected ? .white : .primary) } ?? Self.preview(thread.lastMessage, primary: Color.primary))
+                    .font(.system(size: ListMetrics.previewSize * scale))
                     .lineSpacing(ListMetrics.previewLineSpacing)
                     .foregroundStyle(secondary)
                     .lineLimit(2, reservesSpace: true)
@@ -79,7 +82,8 @@ public struct ThreadRow: View {
             .frame(maxHeight: .infinity, alignment: ListMetrics.nameTop == nil ? .center : .top)
         }
         .padding(.trailing, ListMetrics.rowTrailing)
-        .frame(height: ListMetrics.rowHeight)
+        // The avatar's row at the standard size; three lines of text beyond it.
+        .frame(height: ListMetrics.rowHeight + max(0, scale - 1) * (ListMetrics.nameSize + 2 * ListMetrics.previewSize) * 1.3)
         .background {
             if isSelected {
                 RoundedRectangle(cornerRadius: ListMetrics.selectionRadius, style: .continuous).fill(ListMetrics.accent)
@@ -112,7 +116,18 @@ public struct ThreadRow: View {
         return ThreadTimestamp(calendar: cal, locale: locale).string(for: thread.lastActivityAt, now: now)
     }
 
-    private var accessibilityText: String { Self.accessibilityLabel(for: thread, time: time) }
+    private var accessibilityText: String { Self.accessibilityLabel(for: thread, time: time, draft: draft) }
+
+    /// The unsent message (not for the open conversation: it shows in the composer there).
+    private var draft: String? { isSelected ? nil : drafts?.previews[thread.id] }
+
+    /// "Draft: Half a thought": the owner's unsent text in place of the last message.
+    static func draftPreview(_ text: String, primary: Color) -> Text {
+        var label = AttributedString("Draft: ")
+        label.inlinePresentationIntent = .stronglyEmphasized
+        label.foregroundColor = primary
+        return Text(label + AttributedString(text)) // the label's weight only: the row sets the size
+    }
 
     /// The two preview lines. Email (PRD §5.8): the subject in semibold label colour on the first
     /// line, the snippet after it (as Mail lists a message); every other network: the text.
@@ -129,7 +144,7 @@ public struct ThreadRow: View {
 
     /// The row's VoiceOver label (the badge and dot are drawn, not read): title, networks,
     /// unread count, muted, then time and preview (time and preview omitted when nil).
-    static func accessibilityLabel(for thread: CommsThread, time: String?) -> String {
+    static func accessibilityLabel(for thread: CommsThread, time: String?, draft: String? = nil) -> String {
         var parts = [thread.title]
         if !thread.networks.isEmpty { parts.append(thread.networks.map(\.title).joined(separator: " and ")) }
         switch thread.unread.count {
@@ -140,6 +155,7 @@ public struct ThreadRow: View {
         if let forum = thread.forum { parts.append(forum.topicCount == 1 ? "forum, 1 topic" : "forum, \(forum.topicCount) topics") }
         if thread.muted { parts.append("muted") }
         if let time { parts.append(time) }
+        if let draft { return (parts + ["draft: \(draft)"]).joined(separator: ", ") }
         if let subject = thread.lastMessage?.subject, !subject.isEmpty, time != nil { parts.append(subject) }
         if let text = thread.lastMessage?.text, !text.isEmpty, time != nil { parts.append(text) }
         return parts.joined(separator: ", ")

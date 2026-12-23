@@ -213,9 +213,9 @@ public struct FilterSummaryBar: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.footnote)
                         .foregroundStyle(.tertiary)
-                        .contentShape(.circle)
+                        .hitTarget(width: 16, height: 16)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityLabel("Clear Filters")
                 .accessibilityIdentifier("filter-clear")
             }

@@ -121,9 +121,47 @@ struct TopicLabel: View {
 /// The transcript's composer (both platforms): in a forum's All Topics, a "To #General ⌄" chip
 /// above the field says where Send posts — frozen when the owner starts typing, changed only by
 /// the chip (or a reply, which answers in its message's topic and locks it). Fix round 1, C-1.
+///
+/// It also keeps the conversation's draft (`DraftStore`): shown again when the conversation is
+/// opened, saved on every change, handed to the outbox on Send.
 struct TranscriptComposer: View {
     let store: TimelineStore
     let dropInbox: ComposerDropInbox?
+    /// The saved draft this composer opened with.
+    private let saved: ComposerDraft?
+    @State private var restored = false
+    @Environment(\.omniStore) private var omni
+
+    init(store: TimelineStore, dropInbox: ComposerDropInbox?) {
+        self.store = store
+        self.dropInbox = dropInbox
+        saved = store.outbox.drafts.draft(for: store.threadID)
+    }
+
+    private var drafts: DraftStore { store.outbox.drafts }
+
+    private var context: ComposerContext {
+        var c = store.composerContext
+        c.forOmni = omni?.omniComposer.contains(store.threadID) ?? false
+        c.omniMessageIDs = omni?.askContext[store.threadID] ?? []
+        return c
+    }
+
+    /// An instruction written in Omni mode stays one: where Omni is not offered (any more) the
+    /// text says so itself, and the composer refuses to send it to the chat.
+    private var savedText: String {
+        guard let saved else { return "" }
+        return saved.context.forOmni && omni == nil && !OmniStore.addressesOmni(saved.text) ? "@Omni " + saved.text : saved.text
+    }
+
+    /// Once, before anything about this composer is saved (whichever comes first).
+    private func restore() {
+        guard !restored else { return }
+        restored = true
+        guard let c = drafts.draft(for: store.threadID)?.context else { return }
+        store.restoreComposer(c)
+        if c.forOmni { omni?.beginAsk(threadID: store.threadID, about: c.omniMessageIDs.first) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -134,15 +172,35 @@ struct TranscriptComposer: View {
             ComposerBar(network: store.sendNetwork, canSend: store.canSend,
                         encrypted: store.isEncrypted, canAttach: !store.isEmail, maxAttachmentBytes: store.maxAttachmentBytes, dropInbox: dropInbox,
                         omniThreadID: store.threadID,
+                        draft: savedText, attachments: saved?.attachments ?? [], mentions: saved?.mentions ?? [],
                         channelChoices: store.channelChoices, selectedChannel: store.outgoingChannel,
                         onPickChannel: { store.pickedChannel = $0 },
                         mentionCandidates: store.canMention ? { store.mentionCandidates($0) } : nil,
                         placeholder: store.composerPlaceholder,
-                        onComposingChange: { store.composingChanged($0) }) { text, files, mentions in
+                        onComposingChange: { store.composingChanged($0) },
+                        onDraftChange: { text, files, mentions in
+                            restore()
+                            drafts.update(store.threadID, ComposerDraft(text: text, mentions: mentions, attachments: files, context: context))
+                        }) { text, files, mentions in
+                drafts.handOver(store.threadID, ComposerDraft(text: text, mentions: mentions, attachments: files, context: context))
                 Task { await store.sendComposed(text: text, attachments: files, mentions: mentions) }
             }
+            // The draft changed underneath (its message had been sent after all): start from it.
+            .id(drafts.revisions[store.threadID] ?? 0)
         }
+        .onAppear(perform: restore)
+        .onChange(of: context) { _, c in if restored { drafts.update(store.threadID, context: c) } }
+        .onChange(of: drafts.revisions[store.threadID]) {
+            // Nothing left to send: the next message is not a reply by accident.
+            if drafts.draft(for: store.threadID) == nil { store.cancelReply() }
+        }
+        .onDisappear { drafts.publish(store.threadID) }
     }
+}
+
+extension EnvironmentValues {
+    /// The signed-in window's drafts (the list shows "Draft: …"); nil = none kept.
+    @Entry var draftStore: DraftStore?
 }
 
 /// "To #General ⌄": where a message typed in All Topics goes (a menu of the topics; locked while

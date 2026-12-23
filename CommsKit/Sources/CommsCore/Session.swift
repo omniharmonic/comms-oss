@@ -50,6 +50,10 @@ public final class Session {
     /// sign-in followed by a failed check mint a second device token on the next launch.
     public var shouldRememberOrigin: Bool { state == .ready || hasStoredToken }
 
+    /// The unsent messages written under this sign-in, kept on this device.
+    @ObservationIgnored public let drafts: DraftStore
+    /// The conversation list as last seen under this sign-in, shown first at the next launch.
+    @ObservationIgnored public let listCache: ThreadListCache
     @ObservationIgnored private let store: any TokenStore
     @ObservationIgnored private let backendFactory: (PrismClient) -> any ChatBackend
     @ObservationIgnored private let signer: (any DeviceSigner)?
@@ -63,9 +67,13 @@ public final class Session {
         store: any TokenStore,
         backendFactory: @escaping (PrismClient) -> any ChatBackend,
         signer: (any DeviceSigner)? = nil,
-        deviceLabel: String = "Comms"
+        deviceLabel: String = "Comms",
+        drafts: DraftStore? = nil,
+        listCache: ThreadListCache? = nil
     ) {
         self.origin = origin
+        self.drafts = drafts ?? .shared(for: origin)
+        self.listCache = listCache ?? .shared(for: origin)
         self.store = store
         self.backendFactory = backendFactory
         self.deviceLabel = deviceLabel
@@ -91,6 +99,9 @@ public final class Session {
             // Name the cause (e.g. a keychain status code) so a failure can be diagnosed.
             return fail("Sign-in failed (\(String(describing: error))).")
         }
+        // The server does not say which account this is: another person's drafts never show.
+        drafts.clearAll()
+        listCache.clear()
         await verify()
     }
 
@@ -129,6 +140,8 @@ public final class Session {
             }
         }
         await revokeAndForget()
+        drafts.clearAll()
+        listCache.clear()
         clientGeneration += 1
         backend = nil
         state = .signedOut
@@ -141,7 +154,7 @@ public final class Session {
         let generation = clientGeneration
         let client = PrismClient(origin: origin, tokenStore: store, userAgent: "Comms/1", onSignedOut: { [weak self] in
             await self?.tokenRejected(generation: generation)
-        })
+        }, defaultHeaders: PrismChatBackend.featureHeaders)
         let candidate = backendFactory(client)
         do {
             _ = try await candidate.capabilities()
@@ -161,6 +174,7 @@ public final class Session {
         } catch PrismError.signedOut, PrismError.unauthorized, PrismError.notSignedIn {
             // The token is dead: forget it so a relaunch does not retry it forever.
             try? store.removeToken(for: origin)
+            listCache.clear()
             backend = nil
             state = .signedOut
         } catch {
@@ -179,6 +193,7 @@ public final class Session {
     /// A stale client's late signed-out callback must not undo a newer session.
     private func tokenRejected(generation: Int) {
         guard generation == clientGeneration else { return }
+        listCache.clear()
         backend = nil
         state = .signedOut
     }
