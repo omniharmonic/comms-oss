@@ -46,6 +46,7 @@ struct CommsiOSApp: App {
                     signer: DeviceSignInSigner(
                         origin: origin, store: store,
                         flow: WebAuthenticationSessionFlow(configuration: .commsNative, anchor: { Self.presentationAnchor() })),
+                    checker: LiveServerChecker(),
                     deviceLabel: "Comms on \(UIDevice.current.name)"
                 )
             },
@@ -80,7 +81,7 @@ struct CommsiOSApp: App {
     }
 }
 
-/// Remote notifications (Sprint Task 1): ask once, register with APNs, open the thread a tapped
+/// Remote notifications (Sprint Task 1): ask once somebody is signed in, register with APNs, open the thread a tapped
 /// notification names. Demo / UI-test runs ask nothing (no permission alert in tests).
 final class CommsiOSDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -95,10 +96,12 @@ final class CommsiOSDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         }
         #endif
         center.delegate = self
-        Task { @MainActor in
-            let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-            CommsPushCenter.shared.permissionGranted = granted
-            UIApplication.shared.registerForRemoteNotifications()
+        CommsPushCenter.shared.askPermission = {
+            Task { @MainActor in
+                let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+                CommsPushCenter.shared.permissionGranted = granted
+                UIApplication.shared.registerForRemoteNotifications()
+            }
         }
         return true
     }

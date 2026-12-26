@@ -53,6 +53,18 @@ final class SearchTests: XCTestCase {
         XCTAssertFalse(store.isSearchingServer)
     }
 
+    func testAnEmailIsFoundByItsSubject() async throws {
+        let (store, backend) = try await makeStore()
+        var mail = thread("t_trail", "Juniper Vale", preview: "Yes from me!", minutesAgo: 2)
+        mail.lastMessage?.subject = "Trail crew weekend"
+        backend.upsertThread(mail)
+        await store.load()
+        store.searchText = "trail crew"
+        XCTAssertEqual(store.searchResults?.map(\.id), ["t_trail"], "at once, from the loaded list")
+        store.searchText = "juniper"
+        XCTAssertEqual(store.searchResults?.map(\.id), ["t_trail"])
+    }
+
     func testTypingQuicklyAsksTheServerOnceForEveryFolderWithoutFilters() async throws {
         let (store, backend) = try await makeStore(debounce: .milliseconds(80))
         store.filter = FilterState(unread: true, networks: [.telegram], statuses: [.urgent])

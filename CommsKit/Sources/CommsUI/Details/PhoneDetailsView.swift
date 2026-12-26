@@ -114,7 +114,8 @@ public struct PhoneDetailsView: View {
     var subtitle: String? {
         guard let thread else { return nil }
         var parts: [String] = []
-        if let account = thread.accountLabel { parts.append(account) }
+        // An email's account is the owner's own address: under the name it would read as theirs.
+        if let account = thread.accountLabel, thread.networks.first != .email { parts.append(account) }
         if thread.kind == .group, !members.isEmpty {
             parts.append("\(members.count) \(members.count == 1 ? "Member" : "Members")")
         }
@@ -138,7 +139,7 @@ public struct PhoneDetailsView: View {
                 DetailsCard {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(row.account == nil ? "network" : row.network.displayName.lowercased())
+                            Text(row.account == nil ? "network" : row.network == .email ? "received at" : row.network.displayName.lowercased())
                                 .font(.subheadline).foregroundStyle(.secondary)
                             Text(row.account ?? row.network.displayName).font(.body)
                         }
@@ -155,7 +156,7 @@ public struct PhoneDetailsView: View {
                 }
             }
             if !shared.isEmpty {
-                DetailsSection(title: "Conversations", id: "details-conversations") { SharedConversationRows(threads: shared) }
+                DetailsSection(title: "Other Conversations", id: "details-conversations") { SharedConversationRows(threads: shared) }
             }
         }
     }

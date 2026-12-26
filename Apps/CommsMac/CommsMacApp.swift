@@ -51,6 +51,7 @@ struct CommsMacApp: App {
                         signer: DeviceSignInSigner(
                             origin: origin, store: Self.tokenStore,
                             flow: WebAuthenticationSessionFlow(configuration: .commsNative, anchor: { Self.presentationAnchor() })),
+                        checker: LiveServerChecker(),
                         deviceLabel: "Comms on \(Self.hostName)"
                     )
                 },
@@ -91,10 +92,12 @@ final class CommsMacDelegate: NSObject, NSApplicationDelegate, UNUserNotificatio
         guard PushEnvironment.current() != nil else { return }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        Task { @MainActor in
-            let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-            CommsPushCenter.shared.permissionGranted = granted
-            NSApplication.shared.registerForRemoteNotifications()
+        CommsPushCenter.shared.askPermission = {
+            Task { @MainActor in
+                let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+                CommsPushCenter.shared.permissionGranted = granted
+                NSApplication.shared.registerForRemoteNotifications()
+            }
         }
     }
 

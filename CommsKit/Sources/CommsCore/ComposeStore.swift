@@ -40,6 +40,18 @@ public final class ComposeStore {
     public var network: CommsClient.NewConversationNetwork = .imessage {
         didSet { if network != oldValue, failure != nil, !isSending { failure = nil } }
     }
+    /// What the server can start a new conversation with, best first (nil: it does not say, so
+    /// everything is offered and the send answers).
+    public private(set) var startNetworks: [CommsClient.NewConversationNetwork]?
+    /// The ways to write to an address of this kind on this server.
+    public func networks(for kind: CommsRecipientHandle.Kind) -> [CommsClient.NewConversationNetwork] {
+        let all: [CommsClient.NewConversationNetwork] = kind == .email ? [.imessage, .email] : [.imessage, .sms]
+        return startNetworks.map { can in all.filter(can.contains) } ?? all
+    }
+    /// The chosen address cannot be written to anew from this server.
+    public var cannotStart: Bool { recipient.map { networks(for: $0.kind).isEmpty } ?? false }
+    /// Said under the To: field instead of letting a message be written that cannot leave.
+    public static let cannotStartText = "This server can’t start a new conversation with this address. You can still reply in an existing one if sending is turned on."
     /// The new email's subject (shown when sending as Email).
     public var subject = ""
     /// The recipient is an email address and the owner chose Email (plain text, a subject).
@@ -144,7 +156,9 @@ public final class ComposeStore {
         guard let results, !isLooking else { return nil }
         let unreachable = results.people.filter { $0.phones.isEmpty && $0.emails.isEmpty }
         if let first = unreachable.first {
-            return "New conversations can be started with iMessage or SMS. \(first.name)’s other chats are listed here."
+            let ways = startNetworks.map { can in [(CommsClient.NewConversationNetwork.imessage, "iMessage"), (.sms, "SMS"), (.email, "email")].filter { can.contains($0.0) }.map(\.1) } ?? ["iMessage", "SMS"]
+            guard !ways.isEmpty else { return "New conversations can’t be started from this server. \(first.name)’s chats are listed here." }
+            return "New conversations can be started with \(ways.formatted(.list(type: .or).locale(Locale(identifier: "en_US")))). \(first.name)’s other chats are listed here."
         }
         let digits = toText.filter(\.isNumber)
         if results.handle == nil, digits.count >= 7, !toText.contains("@"), !toText.trimmingCharacters(in: .whitespaces).hasPrefix("+") {
@@ -176,6 +190,7 @@ public final class ComposeStore {
             // Offline / refused: keep what was shown (nothing to suggest is not an error).
             if let answer {
                 self.results = answer
+                self.startNetworks = answer.startNetworks.map { $0.compactMap(CommsClient.NewConversationNetwork.init(rawValue:)) }
                 self.resultsText = q
             }
         }
@@ -232,7 +247,8 @@ public final class ComposeStore {
     private func setRecipient(_ r: Recipient) {
         task?.cancel()
         recipient = r
-        network = .imessage
+        // The best way this server has; with none, an email address still reads as Email.
+        network = networks(for: r.kind).first ?? (r.kind == .email ? .email : .imessage)
         failure = nil
         results = nil
         isLooking = false
@@ -242,7 +258,7 @@ public final class ComposeStore {
 
     /// Send is offered: a recipient, some text, nothing in flight.
     public var canSend: Bool {
-        recipient != nil && !isSending && !messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        recipient != nil && !cannotStart && !isSending && !messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (!isEmail || !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             // `@Omni …` is a private instruction (D9), never a first message to someone.
             && !OmniStore.addressesOmni(messageText)

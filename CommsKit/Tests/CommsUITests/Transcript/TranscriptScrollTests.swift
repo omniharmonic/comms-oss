@@ -355,7 +355,7 @@ final class TranscriptScrollTests: XCTestCase {
 final class TranscriptPiecesTests: XCTestCase {
     private var cal: Calendar {
         var c = Calendar(identifier: .gregorian)
-        c.timeZone = TimeZone(identifier: "America/Edmonton")!
+        c.timeZone = TimeZone(identifier: "America/Denver")!
         return c
     }
     private let en = Locale(identifier: "en_US")

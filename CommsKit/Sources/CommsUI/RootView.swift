@@ -16,7 +16,8 @@ public struct RootView: View {
     @State private var restoring: Bool
 
     public init(
-        defaultOrigin: String = "https://prism.example.com",
+        // Empty: everyone runs their own server, so the field only shows an example address.
+        defaultOrigin: String = "",
         makeSession: @escaping @MainActor (ServerOrigin) -> Session,
         ready: (@MainActor (Session) -> AnyView)? = nil
     ) {
@@ -34,6 +35,8 @@ public struct RootView: View {
             } else if let session, session.isOffline {
                 // A saved sign-in the server could not confirm: Retry, never a new sign-in.
                 OfflineView(session: session, signOut: { signOut(session) })
+            } else if let session, session.state == .commsOff {
+                CommsOffView(session: session, tryAgain: { await retry(session) }, changeServer: { signOut(session) })
             } else if restoring {
                 // Until the saved sign-in is found (one frame), nothing that could be wrong.
                 if let session, session.state == .verifying { LaunchView(threads: session.listCache.threads()) } else { Color.clear }
@@ -64,18 +67,28 @@ public struct RootView: View {
 
     private func signIn() {
         originError = nil
-        guard let origin = try? ServerOrigin(originText) else {
-            originError = "Enter a valid server address, like https://prism.example.com."
+        guard let origin = try? ServerOrigin(typed: originText) else {
+            originError = "Enter a valid server address, like prism.example.com."
             return
         }
         let s = (session?.origin == origin ? session : nil) ?? makeSession(origin)
         session = s
         Task {
             await s.signIn()
-            // Remember the server as soon as a token exists (also when the first check ends
-            // offline), so the next launch restores it instead of minting another device.
-            if s.shouldRememberOrigin { Self.saveOrigin(origin.value) }
+            remember(s)
         }
+    }
+
+    /// Remember the server as soon as a token exists (also when the first check ends offline), so
+    /// the next launch restores it instead of minting another device.
+    private func remember(_ s: Session) {
+        if s.shouldRememberOrigin { Self.saveOrigin(s.origin.value) }
+    }
+
+    /// Messaging was off: this may go on to a first sign-in.
+    private func retry(_ s: Session) async {
+        await s.retry()
+        remember(s)
     }
 
     /// Sign out (or change server): revoke when reachable, forget the token and the saved
@@ -107,7 +120,7 @@ struct SignInView: View {
     let originError: String?
     let signIn: () -> Void
 
-    private var busy: Bool { state == .signingIn || state == .verifying }
+    private var busy: Bool { state == .checking || state == .signingIn || state == .verifying }
 
     #if os(iOS)
     @FocusState private var fieldFocused: Bool
@@ -158,6 +171,9 @@ struct SignInView: View {
                         }
                     }
                     .padding(.top, 40)
+                    NoServerButton()
+                        .padding(.top, 20)
+                        .padding(.bottom, 24)
                 }
                 .padding(.horizontal, 24)
                 .frame(maxWidth: 480)
@@ -226,8 +242,13 @@ struct SignInView: View {
             .controlSize(.large)
             .frame(maxWidth: 320)
             .keyboardShortcut(.defaultAction)
-            .disabled(busy)
-            if let message { Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+            .disabled(busy || originText.trimmingCharacters(in: .whitespaces).isEmpty)
+            if let message {
+                Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 360)
+            }
+            NoServerButton()
         }
         .padding(32)
         .frame(minWidth: 420, minHeight: 360)

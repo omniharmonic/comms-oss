@@ -859,6 +859,7 @@ public struct NeedsYouList: View {
     /// "Show Conversation" from a Comms draft (nil = not offered).
     let onOpenConversation: ((String) -> Void)?
     @State private var opened: Approval?
+    @Environment(\.phoneNavigator) private var navigator
 
     public init(items: [Approval], onOpenConversation: ((String) -> Void)? = nil) {
         self.items = items
@@ -873,6 +874,7 @@ public struct NeedsYouList: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("needs-you")
+        .closesOnNavigation(navigator) { opened = nil }
         .sheet(item: $opened) { a in
             NeedsYouDetail(approval: a, onOpenConversation: onOpenConversation.map { open in
                 { id in opened = nil; open(id) }

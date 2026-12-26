@@ -28,6 +28,9 @@ public struct PhoneMainView: View {
     @State private var compose: ComposeStore?
     /// Settings › Notifications while it is up.
     @State private var notificationSettings: NotificationSettingsStore?
+    /// Every "open this conversation" goes through here: presented screens close first, then
+    /// the navigation happens (the owner's blank-sheet bug, 0.3.6).
+    @State private var navigator = PhoneNavigator(presentation: .uiKit)
     private let push = CommsPushCenter.shared
     /// Bumped on every return to the foreground: restarts the event stream.
     @State private var streamGeneration = 0
@@ -52,7 +55,7 @@ public struct PhoneMainView: View {
         Group {
             if sizeClass == .regular {
                 NavigationSplitView {
-                    PhoneThreadList(store: store, search: model.search, tidy: model.tidy, query: $query, selection: Binding(get: { selection }, set: { selection = $0 }),
+                    PhoneThreadList(store: store, search: model.search, tidy: model.tidy, query: $query, selection: Binding(get: { selection }, set: { open($0) }),
                                     showsSelection: true, backCount: 0, onSignOut: onSignOut, onCompose: startCompose,
                                     onNotificationSettings: openNotificationSettings)
                 } detail: {
@@ -66,7 +69,7 @@ public struct PhoneMainView: View {
                 }
             } else {
                 NavigationStack(path: $path) {
-                    PhoneThreadList(store: store, search: model.search, tidy: model.tidy, query: $query, selection: Binding(get: { nil }, set: { id in if let id { path = [id] } }),
+                    PhoneThreadList(store: store, search: model.search, tidy: model.tidy, query: $query, selection: Binding(get: { nil }, set: { open($0) }),
                                     showsSelection: false, backCount: unreadElsewhere, onSignOut: onSignOut, onCompose: startCompose,
                                     onNotificationSettings: openNotificationSettings)
                         .navigationDestination(for: String.self) { id in transcript(id) }
@@ -144,10 +147,18 @@ public struct PhoneMainView: View {
         .environment(\.mediaFetcher, MediaFetcher(backend: backend))
         .environment(\.peopleDirectory, PeopleDirectory { [backend] id in try await backend.person(id: id) })
         .environment(\.tidyStore, model.tidy)
-        .environment(\.openConversation, OpenConversationAction { [$selection, $path, sizeClass] id in
-            // A shared conversation from Details replaces the open one (Details goes with it).
-            if sizeClass == .regular { $selection.wrappedValue = id } else { $path.wrappedValue = [id] }
-        })
+        // Person screens (Details' contact card, member cards), People to Tidy, Needs You, search,
+        // compose and notifications all open conversations through the navigator.
+        .environment(\.openConversation, navigator.action)
+        .environment(\.phoneNavigator, navigator)
+        .closesOnNavigation(navigator) {
+            compose = nil
+            notificationSettings = nil
+        }
+        .onChange(of: navigator.destination) { _, d in
+            guard let d else { return }
+            if sizeClass == .regular { selection = d.id } else { path = [d.id] }
+        }
         .task { await store.load() }
         .task(id: streamGeneration) {
             let timeline = model.timeline
@@ -204,8 +215,13 @@ public struct PhoneMainView: View {
     /// The sheet picked or started a conversation: close it and show the conversation.
     private func openComposed(_ id: String) {
         compose = nil
-        if sizeClass == .regular { selection = id } else { path = [id] }
+        navigator.open(id)
         Task { await model.store.load() }
+    }
+
+    /// The list's selection (rows, search results, People to Tidy, Needs You).
+    private func open(_ id: String?) {
+        if let id { navigator.open(id) } else { selection = nil }
     }
 
     /// Unread messages in every other conversation (Messages' back-button count).
@@ -261,6 +277,7 @@ struct PhoneThreadList: View {
     @State private var tokens: [SearchToken] = []
     @State private var showsTidy = false
     @Environment(\.omniStore) private var omni
+    @Environment(\.phoneNavigator) private var navigator
 
     /// Pending Omni proposals for the menu; nil = no Omni on this server (no Needs You).
     private var needsYouCount: Int? { omni.flatMap { $0.isAvailable ? $0.needsYou.count : nil } }
@@ -287,6 +304,7 @@ struct PhoneThreadList: View {
                     }
                 }
             }
+            .closesOnNavigation(navigator) { showsTidy = false }
             .searchDictationBehavior(.inline(activation: .onSelect))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

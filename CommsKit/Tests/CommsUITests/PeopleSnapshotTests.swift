@@ -115,7 +115,7 @@ final class PeopleSnapshotTests: XCTestCase {
     func testPhoneDisplay() {
         XCTAssertEqual(ContactPointRows.displayPhone("+15550102233"), "+1 (555) 010-2233")
         XCTAssertEqual(ContactPointRows.displayPhone("+15550001"), "+15550001")
-        XCTAssertEqual(ContactPointRows.displayPhone("+442079460000"), "+442079460000")
+        XCTAssertEqual(ContactPointRows.displayPhone("+442071838750"), "+442071838750")
     }
 
     func testSharedConversationSubtitle() {
@@ -123,5 +123,17 @@ final class PeopleSnapshotTests: XCTestCase {
         XCTAssertEqual(SharedConversationRows.subtitle(group), "WhatsApp · Group")
         group.kind = .dm
         XCTAssertEqual(SharedConversationRows.subtitle(group), "WhatsApp")
+    }
+
+    /// Two emails with one person: told apart by subject, never "Group", never the owner's own address.
+    func testSharedEmailRowNamesTheSubject() {
+        var mail = FixtureMessages.thread(id: "m", title: "Mira Chen", kind: "group", network: "email")
+        mail.channels[0].accountLabel = "me@example.test"
+        XCTAssertEqual(SharedConversationRows.title(mail), "Mira Chen", "no subject: the name")
+        var preview = FixtureMessages.preview(text: "Lighthouse keepers", senderName: nil, isSelf: false, at: Date())
+        preview.subject = "Book club"
+        mail.lastMessage = preview
+        XCTAssertEqual(SharedConversationRows.title(mail), "Book club")
+        XCTAssertEqual(SharedConversationRows.subtitle(mail), "Email")
     }
 }

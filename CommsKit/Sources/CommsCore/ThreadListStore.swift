@@ -1,13 +1,19 @@
 import CommsClient
 import Foundation
 import Observation
+import PrismTransport
 
 /// The conversation list: pinned threads (the grid) and the rows below them, for the current
 /// filter. Titles, avatars and order come from the server; the store never re-derives them.
 @MainActor @Observable
 public final class ThreadListStore {
-    public private(set) var pinned: [CommsThread] = [] { didSet { if !patchingIndex { searchIndex = nil } } }
-    public private(set) var threads: [CommsThread] = [] { didSet { if !patchingIndex { searchIndex = nil } } }
+    public private(set) var pinned: [CommsThread] = [] { didSet { listChanged(pinned) } }
+    public private(set) var threads: [CommsThread] = [] { didSet { listChanged(threads) } }
+    /// The server holds no conversation in any folder: no account is connected yet (or its first
+    /// messages are still on their way). The server has no other sign of it: `capabilities.networks`
+    /// is a fixed list, and its own setup checklist counts conversations too. Never true for an
+    /// inbox that is merely empty.
+    public private(set) var hasNoConversationsAnywhere = false
     public private(set) var isLoading = false
     /// The server has answered at least once (before that, an empty list means "not known yet").
     public private(set) var hasLoaded = false
@@ -15,6 +21,11 @@ public final class ThreadListStore {
     /// The cursor for the next page; nil when the list is complete.
     public private(set) var nextCursor: String?
     public var hasMore: Bool { nextCursor != nil }
+
+    private func listChanged(_ list: [CommsThread]) {
+        if !patchingIndex { searchIndex = nil }
+        if !list.isEmpty, hasNoConversationsAnywhere { hasNoConversationsAnywhere = false }
+    }
 
     /// The conversation open in the transcript. It reads as read in the list (Messages clears
     /// the dot as you open a conversation, and messages arriving while it is open are seen):
@@ -198,7 +209,7 @@ public final class ThreadListStore {
     /// The Search field's text. Search covers EVERY conversation, as in Messages: the folder
     /// and the Filter By choices do not apply while searching.
     ///
-    /// 1. At once: matches from the loaded list (titles and previews, case-, diacritic- and
+    /// 1. At once: matches from the loaded list (titles, email subjects and previews, case-, diacritic- and
     ///    width-insensitive), plus the previous text's server matches that still match — they
     ///    stay on screen until the new answer replaces them (no flicker while typing).
     /// 2. After `searchDebounce` without another keystroke: the server (`q=`, every folder,
@@ -241,7 +252,7 @@ public final class ThreadListStore {
     /// Server rows older than this wait for the next page: a folder with more pages may hold
     /// newer matches than another folder's older ones, so paging only ever adds at the end.
     @ObservationIgnored private var searchWatermark: Date?
-    /// The loaded threads (pins first) with their folded title + preview as UTF-8 bytes. Built
+    /// The loaded threads (pins first) with their folded title + subject + preview as UTF-8 bytes. Built
     /// on the first keystroke, patched in place by live changes, dropped when search ends.
     @ObservationIgnored private var searchIndex: [(thread: CommsThread, text: [UInt8])]?
     @ObservationIgnored private var patchingIndex = false
@@ -260,10 +271,10 @@ public final class ThreadListStore {
     }
 
     static func searchable(_ t: CommsThread) -> String {
-        fold(t.lastMessage.map { t.title + "\n" + $0.text } ?? t.title)
+        fold(t.lastMessage.map { [t.title, $0.subject, $0.text].compactMap(\.self).joined(separator: "\n") } ?? t.title)
     }
 
-    /// Loaded threads (pins first) whose title or preview contains the (folded) term.
+    /// Loaded threads (pins first) whose title, email subject or preview contains the (folded) term.
     func localMatches(_ term: String) -> [CommsThread] {
         let index: [(thread: CommsThread, text: [UInt8])]
         if let i = searchIndex {
@@ -459,6 +470,13 @@ public final class ThreadListStore {
         do {
             let page = try await backend.threads(filter.query())
             guard gen == generation else { return }
+            // Known before the list says it is empty, so "No Conversations" never flashes first.
+            var nowhere = false
+            if page.threads.isEmpty, page.dropped == 0, page.next == nil, !filter.isFiltering {
+                nowhere = await everyFolderIsEmpty()
+                guard gen == generation else { return }
+            }
+            hasNoConversationsAnywhere = nowhere
             pinned = Self.pinOrdered(page.threads.filter(\.pinned))
             threads = page.threads.filter { !$0.pinned }
             nextCursor = page.next
@@ -471,6 +489,15 @@ public final class ThreadListStore {
             guard gen == generation, !(error is CancellationError) else { return }
             self.error = Self.describe(error)
         }
+    }
+
+    /// `/threads` answers one folder at a time. A folder that cannot be read counts as not empty.
+    private func everyFolderIsEmpty() async -> Bool {
+        for folder in FilterState.folders where filter.chatFolder != nil || folder != filter.folder {
+            guard let page = try? await backend.threads(CommsThreadQuery(folder: folder, limit: 1)),
+                  page.threads.isEmpty, page.dropped == 0, page.next == nil else { return false }
+        }
+        return true
     }
 
     /// Keep the first screen for the next launch (after a load, and when the app is left).
@@ -1066,6 +1093,9 @@ public final class ThreadListStore {
     }
 
     static func describe(_ error: any Error) -> String {
+        if (error as? PrismError)?.serverCode == "comms_disabled" {
+            return "Messaging is switched off on your Prism Server. On your Mac, ask Claude Code to: set up Comms"
+        }
         switch error as? CommsError {
         case .sourceUnavailable(let network)?: return "\(network.wire.capitalized) is unavailable right now."
         case .clientScope?: return "This device isn't allowed to read conversations."

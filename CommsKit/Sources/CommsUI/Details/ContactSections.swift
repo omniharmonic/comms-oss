@@ -371,7 +371,7 @@ struct SharedConversationRows: View {
                     AvatarView(t.avatar, kind: t.kind, size: Self.avatarSize, badge: t.networks.first, name: t.title)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(t.title).font(ContactPointRows.valueFont).lineLimit(1)
+                        Text(Self.title(t)).font(ContactPointRows.valueFont).lineLimit(1)
                         Text(Self.subtitle(t)).font(ContactPointRows.labelFont).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 4)
@@ -384,14 +384,22 @@ struct SharedConversationRows: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(t.title), \(Self.subtitle(t))")
+            .accessibilityLabel("\(Self.title(t)), \(Self.subtitle(t))")
             .accessibilityHint("Opens the conversation")
             .accessibilityIdentifier("shared-thread-\(t.id)")
         }
     }
 
+    /// Emails with one person all carry their name: the subject tells them apart.
+    static func title(_ t: CommsThread) -> String {
+        guard t.networks.first == .email, let subject = t.lastMessage?.subject?.trimmingCharacters(in: .whitespacesAndNewlines), !subject.isEmpty else { return t.title }
+        return subject
+    }
+
     /// "WhatsApp" for a DM, "WhatsApp · Group" for a group (with the account when named).
     static func subtitle(_ t: CommsThread) -> String {
+        // An email is not a "group" because others are on Cc, and its account is the owner's own address.
+        if t.networks.first == .email { return CommsNetwork.email.displayName }
         var parts = [t.networks.map(\.displayName).joined(separator: ", ")]
         if let account = t.accountLabel { parts.append(account) }
         if t.kind == .group { parts.append("Group") }

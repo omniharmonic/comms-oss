@@ -32,6 +32,7 @@ let package = Package(
         ], exclude: ["List/NetworkMarks-LICENSE.md"], resources: [.copy("Resources/emoji.tsv")]),
         .target(name: "CommsTestSupport", dependencies: [
             "CommsCore",
+            .product(name: "PrismAuth", package: "PrismKit"),
             .product(name: "PrismModels", package: "PrismKit"),
             .product(name: "PrismTransport", package: "PrismKit"),
             .product(name: "OmniClient", package: "PrismKit"),

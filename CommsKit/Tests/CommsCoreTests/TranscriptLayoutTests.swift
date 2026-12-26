@@ -92,9 +92,9 @@ final class TranscriptLayoutTests: XCTestCase {
     }
 
     func testDstBoundaryHeaders() {
-        // America/Edmonton leaves DST on 2026-11-01 at 02:00 MDT (→ 01:00 MST): wall-clock time
+        // America/Denver leaves DST on 2026-11-01 at 02:00 MDT (→ 01:00 MST): wall-clock time
         // repeats 01:00–02:00, so gaps must be measured in absolute time and days by the calendar.
-        let cal = calendar("America/Edmonton")
+        let cal = calendar("America/Denver")
         let messages = [
             msg("m0", "2026-11-01T05:50:00Z"), // Oct 31 23:50 MDT
             msg("m1", "2026-11-01T06:20:00Z"), // Nov 1 00:20 MDT: day change

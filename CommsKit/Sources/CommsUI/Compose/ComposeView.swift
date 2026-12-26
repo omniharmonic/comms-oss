@@ -153,7 +153,16 @@ public struct ComposeView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("compose-failure")
             }
-            if store.isEmail {
+            if store.cannotStart {
+                Text(ComposeStore.cannotStartText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Self.inset)
+                    .accessibilityIdentifier("compose-cannot-start")
+            }
+            if store.isEmail, !store.cannotStart {
                 // A new email needs a subject (Mail's compact Subject: row above the body).
                 HStack(spacing: 6) {
                     Text("Subject:").foregroundStyle(.secondary)
@@ -172,7 +181,7 @@ public struct ComposeView: View {
                     .textFieldStyle(.plain)
                     .lineLimit(1...6)
                     .focused($focus, equals: .message)
-                    .disabled(store.recipient == nil)
+                    .disabled(store.recipient == nil || store.cannotStart)
                     .padding(.vertical, 7)
                     .padding(.leading, 12)
                     .onSubmit { Task { await sendNow() } }
@@ -203,7 +212,7 @@ public struct ComposeView: View {
     }
 
     private var placeholder: String {
-        store.isEmail ? "Email" : store.network == .sms && store.recipient?.kind == .phone ? "Text Message · SMS" : "iMessage"
+        store.recipient == nil || store.cannotStart ? "Message" : store.isEmail ? "Email" : store.network == .sms && store.recipient?.kind == .phone ? "Text Message · SMS" : "iMessage"
     }
 
     private var sendBlue: Color { scheme == .dark ? Color(red: 0, green: 0x91 / 255, blue: 1) : ListMetrics.accent }
@@ -238,16 +247,13 @@ struct RecipientChip: View {
 
     var body: some View {
         Menu {
-            if recipient.kind == .phone {
+            // Only the ways this server has; a single one is no choice.
+            let ways = store.networks(for: recipient.kind)
+            if ways.count > 1 {
                 Picker("Send As", selection: $store.network) {
-                    Text("iMessage").tag(CommsClient.NewConversationNetwork.imessage)
-                    Text("Text Message (SMS)").tag(CommsClient.NewConversationNetwork.sms)
-                }
-                Divider()
-            } else if recipient.kind == .email {
-                Picker("Send As", selection: $store.network) {
-                    Text("iMessage").tag(CommsClient.NewConversationNetwork.imessage)
-                    Text("Email").tag(CommsClient.NewConversationNetwork.email)
+                    ForEach(ways, id: \.self) { way in
+                        Text(way == .email ? "Email" : way == .sms ? "Text Message (SMS)" : "iMessage").tag(way)
+                    }
                 }
                 .accessibilityIdentifier("compose-send-as")
                 Divider()

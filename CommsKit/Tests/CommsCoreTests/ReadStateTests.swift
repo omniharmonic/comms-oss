@@ -205,6 +205,25 @@ final class ReadStateTests: XCTestCase {
         XCTAssertNil(unsigned.registration)
     }
 
+    func testPermissionIsAskedOnce_andOnlyWhenSignedIn() throws {
+        let center = CommsPushCenter(environment: .sandbox, platform: .ios)
+        var asked = 0
+        center.askPermission = { asked += 1 }
+        XCTAssertEqual(asked, 0, "nobody is signed in")
+        center.setBackend(nil)
+        XCTAssertEqual(asked, 0)
+        let backend = try FixtureBackend()
+        center.setBackend(backend)
+        center.setBackend(nil)
+        center.setBackend(backend)
+        XCTAssertEqual(asked, 1)
+        // Signed in before the app set the question.
+        let late = CommsPushCenter(environment: .sandbox, platform: .ios)
+        late.setBackend(backend)
+        late.askPermission = { asked += 1 }
+        XCTAssertEqual(asked, 2)
+    }
+
     func testProvisioningProfileEnvironment() {
         func profile(_ env: String) -> Data {
             Data("garbage-cms<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>Entitlements</key><dict><key>aps-environment</key><string>\(env)</string></dict></dict></plist>trailer".utf8)

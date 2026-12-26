@@ -96,6 +96,32 @@ final class EmailTests: XCTestCase {
         XCTAssertEqual(compose.subject, "")
     }
 
+    func testOnlyWhatTheServerCanStartIsOffered() async throws {
+        func compose(_ can: [String]?) async throws -> ComposeStore {
+            let backend = try FixtureBackend()
+            backend.setStartNetworks(can)
+            let c = ComposeStore(backend: backend, outbox: Outbox(backend: backend), lookupDelay: .zero)
+            c.toText = "dana@example.test"
+            await c.lookupWork?.value
+            _ = c.choose(typed: CommsRecipientHandle(kind: .email, value: "dana@example.test"))
+            c.messageText = "Hi Dana"; c.subject = "Hello"
+            return c
+        }
+        let mailOnly = try await compose(["email"])
+        XCTAssertTrue(mailOnly.isEmail, "Email without choosing it")
+        XCTAssertEqual(mailOnly.networks(for: .email), [.email])
+        XCTAssertTrue(mailOnly.canSend)
+        let nothing = try await compose([])
+        XCTAssertTrue(nothing.cannotStart)
+        XCTAssertFalse(nothing.canSend, "no message is written for nothing")
+        let both = try await compose(["imessage", "sms", "email"])
+        XCTAssertEqual(both.network, .imessage)
+        XCTAssertEqual(both.networks(for: .email), [.imessage, .email])
+        let older = try await compose(nil)
+        XCTAssertEqual(older.networks(for: .phone), [.imessage, .sms], "a server that does not say: as before")
+        XCTAssertTrue(older.canSend)
+    }
+
     func testPhoneRecipientNeverSendsEmail() async throws {
         let backend = try FixtureBackend()
         let compose = ComposeStore(backend: backend, outbox: Outbox(backend: backend), lookupDelay: .zero)

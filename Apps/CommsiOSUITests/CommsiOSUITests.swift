@@ -572,20 +572,107 @@ final class CommsiOSUITests: XCTestCase {
         snap(isPad ? "pad-08-member-card" : "08-member-card")
     }
 
-    /// Live: opens the real sign-in sheet against the production server and cancels it (no
-    /// device is minted: that needs the owner's login). Opt-in, it touches the network:
-    /// TEST_RUNNER_COMMS_LIVE_SIGNIN=1.
+    /// Owner bug (0.3.6, hit twice): opening a conversation from a person screen went to the new
+    /// conversation but left the person sheet up, blank, until swiped away. Every person screen
+    /// that opens a conversation must close itself and leave the new conversation usable.
+    func testConversationFromContactCardLeavesNoSheet() {
+        launch()
+        let alice = element(labelBeginsWith: "Alice Example,")
+        XCTAssertTrue(alice.waitForExistence(timeout: 15))
+        alice.tap()
+        let pill = app.buttons["transcript-name-pill"].firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 10))
+        pill.tap()
+        XCTAssertTrue(app.staticTexts["details-title"].firstMatch.waitForExistence(timeout: 5), "Details")
+        let shared = app.buttons["shared-thread-th_demo_alice_tg"].firstMatch
+        for _ in 0..<4 where !(shared.exists && shared.isHittable) { app.swipeUp() }
+        XCTAssertTrue(shared.waitForExistence(timeout: 5))
+        shared.tap()
+        assertOpenedWithNothingOver(marker: "trail map", name: "person-open-contact")
+    }
+
+    /// The same from a group member's card pushed inside Details.
+    func testConversationFromMemberCardLeavesNoSheet() {
+        launch()
+        let crew = element(labelBeginsWith: "Trail Crew,")
+        XCTAssertTrue(crew.waitForExistence(timeout: 15))
+        crew.tap()
+        let pill = app.buttons["transcript-name-pill"].firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 10))
+        pill.tap()
+        let member = app.buttons["member-0"].firstMatch
+        for _ in 0..<4 where !(member.exists && member.isHittable) { app.swipeUp() }
+        XCTAssertTrue(member.waitForExistence(timeout: 5))
+        member.tap()
+        XCTAssertTrue(app.staticTexts["person-card-title"].firstMatch.waitForExistence(timeout: 5), "her card")
+        let shared = app.buttons["shared-thread-th_stg2"].firstMatch
+        for _ in 0..<4 where !(shared.exists && shared.isHittable) { app.swipeUp() }
+        XCTAssertTrue(shared.waitForExistence(timeout: 5))
+        shared.tap()
+        assertOpenedWithNothingOver(marker: "lorem ipsum", name: "person-open-member")
+    }
+
+    /// The same from People to Tidy (the folder menu's sheet): a row's Show Conversation.
+    func testConversationFromPeopleToTidyLeavesNoSheet() {
+        launch()
+        XCTAssertTrue(element(labelBeginsWith: "Alice Example,").waitForExistence(timeout: 15))
+        app.buttons["list-edit"].tap()
+        let tidy = element(labelBeginsWith: "People to Tidy")
+        XCTAssertTrue(tidy.waitForExistence(timeout: 5))
+        tidy.tap()
+        let menu = app.buttons["tidy-menu-th_demo_jonah"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        let show = app.buttons["Show Conversation"].firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 5))
+        show.tap()
+        assertOpenedWithNothingOver(marker: "Jonah Reyes", name: "person-open-tidy")
+    }
+
+    /// The conversation opened, nothing (person card, Details, a blank sheet) is left over it,
+    /// and its own Details opens and closes normally.
+    private func assertOpenedWithNothingOver(marker: String, name: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element(labelContains: marker).waitForExistence(timeout: 10), "the conversation opened", file: file, line: line)
+        // Let any dismissal finish: the bug is what is left once everything settles.
+        Thread.sleep(forTimeInterval: 2)
+        snap(name)
+        if app.otherElements["PopoverDismissRegion"].exists || app.sheets.count > 0 { print("AXDUMP", app.debugDescription) }
+        XCTAssertFalse(app.staticTexts["details-title"].exists, "Details closed", file: file, line: line)
+        XCTAssertFalse(app.staticTexts["person-card-title"].exists, "the card closed", file: file, line: line)
+        XCTAssertFalse(app.descendants(matching: .any)["people-to-tidy-list"].exists, "People to Tidy closed", file: file, line: line)
+        XCTAssertFalse(app.otherElements["PopoverDismissRegion"].exists, "no sheet left presented", file: file, line: line)
+        XCTAssertFalse(app.buttons["Dismiss"].exists, "no sheet grabber left", file: file, line: line)
+        let pill = app.buttons["transcript-name-pill"].firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertTrue(pill.isHittable, "the new conversation is not covered", file: file, line: line)
+        XCTAssertTrue(app.buttons["composer-plus"].firstMatch.isHittable, "its composer is usable", file: file, line: line)
+        // Its own Details opens (a sheet still up would swallow this) and closes again.
+        pill.tap()
+        let title = app.staticTexts["details-title"].firstMatch
+        if !title.waitForExistence(timeout: 5) { print("AXDUMP", app.debugDescription) }
+        XCTAssertTrue(title.exists, "Details of the new conversation opens", file: file, line: line)
+        app.buttons["details-close"].firstMatch.tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5), "and closes", file: file, line: line)
+    }
+
+    /// Live: opens the real sign-in sheet against a server and cancels it (no device is minted:
+    /// that needs the owner's login). Opt-in, it touches the network: set the server with
+    /// TEST_RUNNER_COMMS_LIVE_SIGNIN=https://your.server.
     func testSignInOpensTheWebSheetAndCancels() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["COMMS_LIVE_SIGNIN"] == "1", "opt-in")
+        let server = ProcessInfo.processInfo.environment["COMMS_LIVE_SIGNIN"] ?? ""
+        try XCTSkipUnless(server.hasPrefix("https://"), "opt-in")
         app = XCUIApplication()
         app.launchArguments = ["-CommsAppearance", "light"]
         app.launch()
         let button = app.buttons["sign-in-button"]
         XCTAssertTrue(button.waitForExistence(timeout: 10), "the sign-in screen")
-        XCTAssertTrue(app.textFields["sign-in-server"].value as? String == "https://prism.example.com")
+        XCTAssertFalse(button.isEnabled, "no server is filled in on a first run")
+        let field = app.textFields["sign-in-server"]
+        field.tap()
+        field.typeText(server)
         snap("00-sign-in")
         button.tap()
-        // "“Comms” Wants to Use “example.com” to Sign In"
+        // "“Comms” Wants to Use “your.server” to Sign In"
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let proceed = springboard.buttons["Continue"]
         XCTAssertTrue(proceed.waitForExistence(timeout: 10), "the system's sign-in consent")

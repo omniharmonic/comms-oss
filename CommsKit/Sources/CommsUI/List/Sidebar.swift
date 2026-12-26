@@ -283,8 +283,11 @@ public struct Sidebar: View {
                 } actions: {
                     Button("Clear Filter") { withAnimation(.snappy) { store.filter.clearFilters() } }
                 }
+            } else if store.hasNoConversationsAnywhere {
+                NoAccountsView { await store.load() }
             } else {
-                ContentUnavailableView("No Conversations", systemImage: "bubble.left.and.bubble.right")
+                ContentUnavailableView("No Conversations", systemImage: "bubble.left.and.bubble.right",
+                                       description: store.filter == FilterState() ? Text("New messages will appear here.") : nil)
             }
         } else if store.hasMore {
             ProgressView().controlSize(.small).padding(12)

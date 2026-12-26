@@ -38,6 +38,7 @@ public final class FixtureBackend: ChatBackend {
         /// `recipients(query:limit:)` calls, as made.
         var recipientQueries: [String] = []
         var recipientsDelay: Duration?
+        var startNetworks: [String]?
         /// `startConversation` calls, as made.
         var conversationCalls: [ConversationCall] = []
         var conversationHandler: (@Sendable (ConversationCall) throws -> CommsNewConversation?)?
@@ -421,6 +422,8 @@ public final class FixtureBackend: ChatBackend {
 
     public var recipientQueries: [String] { state.withLock { $0.recipientQueries } }
     public var conversationCalls: [ConversationCall] { state.withLock { $0.conversationCalls } }
+    /// What `recipients` says a new conversation can be started with (nil: an older server).
+    public func setStartNetworks(_ networks: [String]?) { state.withLock { $0.startNetworks = networks } }
     public func setRecipientsDelay(_ delay: Duration?) { state.withLock { $0.recipientsDelay = delay } }
     /// Answer `startConversation` from `handler` (throw = a failure; nil = the default:
     /// an existing iMessage/SMS DM with that address, else a new conversation with the message).
@@ -847,7 +850,7 @@ public final class FixtureBackend: ChatBackend {
         } else if trimmed.contains("@"), trimmed.split(separator: "@").last?.contains(".") == true, !trimmed.contains(" ") {
             handle = CommsRecipientHandle(kind: .email, value: trimmed.lowercased(), threadId: dmThread(for: trimmed.lowercased()))
         }
-        return CommsRecipients(query: trimmed, handle: handle, people: Array(recips), threads: Array(found))
+        return CommsRecipients(query: trimmed, handle: handle, people: Array(recips), threads: Array(found), startNetworks: state.withLock { $0.startNetworks })
     }
 
     public func startConversation(clientID: String, handle: String, network: CommsClient.NewConversationNetwork, text: String) async throws -> CommsNewConversation {

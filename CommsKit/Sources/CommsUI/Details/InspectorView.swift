@@ -91,7 +91,7 @@ struct InspectorContent: View {
                     .padding(.top, 8)
             }
             if !shared.isEmpty {
-                DetailsSection(title: "Conversations", id: "details-conversations") { SharedConversationRows(threads: shared) }
+                DetailsSection(title: "Other Conversations", id: "details-conversations") { SharedConversationRows(threads: shared) }
                     .padding(.top, 8)
             }
             InspectorTabs(selection: Binding(get: { tab }, set: { self.tab = $0 }))
@@ -151,7 +151,7 @@ struct ChannelRows: View {
         VStack(spacing: 0) {
             ForEach(rows) { row in
                 HStack {
-                    Text(row.network.displayName)
+                    Text(row.network == .email && row.account != nil ? "Received at" : row.network.displayName)
                     Spacer()
                     if let account = row.account {
                         Text(account).foregroundStyle(.secondary).lineLimit(1)

@@ -33,6 +33,9 @@ public final class CommsPushCenter {
     /// The signed-in backend, if any.
     public var currentBackend: (any ChatBackend)? { backend }
 
+    /// Asks the system for permission; the app sets it at launch. Called once, when somebody is
+    /// signed in: before that the question means nothing, and a "no" is remembered by the system.
+    @ObservationIgnored public var askPermission: (@MainActor () -> Void)? { didSet { askIfReady() } }
     @ObservationIgnored private var backend: (any ChatBackend)?
     @ObservationIgnored private var deviceToken: Data?
     @ObservationIgnored private var registeredKey: String?
@@ -50,7 +53,14 @@ public final class CommsPushCenter {
         self.backend = backend
         backendGeneration += 1
         if backend == nil { registeredKey = nil }
+        askIfReady()
         registerIfReady()
+    }
+
+    private func askIfReady() {
+        guard backend != nil, let ask = askPermission else { return }
+        askPermission = nil
+        ask()
     }
 
     /// From `didRegisterForRemoteNotificationsWithDeviceToken`.

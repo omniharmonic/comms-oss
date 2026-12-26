@@ -33,7 +33,7 @@ public struct PhoneTranscriptView: View {
     private var metrics: BubbleMetrics { baseMetrics.textScaled(by: textScale) }
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.omniStore) private var omni
-    @Environment(\.openConversation) private var openConversation
+    @Environment(\.phoneNavigator) private var navigator
 
     public init(store: TimelineStore, subtitle: String? = nil, detailsAccessory: AnyView? = nil) {
         self.store = store
@@ -138,12 +138,6 @@ public struct PhoneTranscriptView: View {
                 contact: store.contact,
                 accessory: detailsAccessory,
                 close: { showsDetails = false })
-                // Opening another conversation from the card closes Details first; otherwise the
-                // inspector stays up over the new thread with nothing in it (owner, 2026-11-23).
-                .environment(\.openConversation, OpenConversationAction { [openConversation] id in
-                    showsDetails = false
-                    openConversation(id)
-                })
                 .presentationDragIndicator(.visible)
                 .inspectorColumnWidth(min: 300, ideal: 340, max: 420)
         }
@@ -153,6 +147,12 @@ public struct PhoneTranscriptView: View {
             EmailOriginalView { try await store.emailOriginal(messageID: item.id) }
         }
         .task(id: store.threadID) { await store.loadLatest() }
+        // Another conversation is opening (from Details' card, a member card, a notification):
+        // Details closes first and the app navigates once it is gone (`PhoneNavigator`).
+        .closesOnNavigation(navigator) {
+            showsDetails = false
+            store.emailOriginalRequest = nil
+        }
     }
 
     @ViewBuilder private var placeholder: some View {

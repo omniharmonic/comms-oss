@@ -35,12 +35,14 @@ public final class Session {
     /// `.offline`: a saved token exists but the server could not be reached (or its bridge is
     /// down). The token is kept; `retry()` verifies again. Only a dead token (401) or an
     /// unsupported server returns to `.signedOut` / `.failed`.
-    public enum State: Equatable { case signedOut, signingIn, verifying, ready, offline(String), failed(String) }
+    /// `.checking`: asking what is at the address, before the browser sign-in.
+    /// `.commsOff`: a Prism Server whose messaging module is switched off. A token is kept.
+    public enum State: Equatable { case signedOut, checking, signingIn, verifying, ready, commsOff, offline(String), failed(String) }
 
     public let origin: ServerOrigin
     public private(set) var state: State = .signedOut
     public private(set) var backend: (any ChatBackend)?
-    /// A `retry()` from `.offline` is in flight (the state stays `.offline` meanwhile).
+    /// A `retry()` is in flight (the state stays `.offline` / `.commsOff` meanwhile).
     public private(set) var isRetrying = false
     public var isOffline: Bool { if case .offline = state { true } else { false } }
     /// A device token is stored for this origin (minted by a sign-in, kept while offline).
@@ -57,16 +59,19 @@ public final class Session {
     @ObservationIgnored private let store: any TokenStore
     @ObservationIgnored private let backendFactory: (PrismClient) -> any ChatBackend
     @ObservationIgnored private let signer: (any DeviceSigner)?
+    @ObservationIgnored private let checker: (any ServerChecker)?
     @ObservationIgnored private let deviceLabel: String
     @ObservationIgnored private var clientGeneration = 0
 
     /// - Parameter signer: the sign-in step. When nil, a macOS system-browser loopback flow is
     ///   used; on iOS (no flow yet) `signIn()` reports a failure.
+    /// - Parameter checker: looks at the address before a sign-in. When nil, sign-in starts at once.
     public init(
         origin: ServerOrigin,
         store: any TokenStore,
         backendFactory: @escaping (PrismClient) -> any ChatBackend,
         signer: (any DeviceSigner)? = nil,
+        checker: (any ServerChecker)? = nil,
         deviceLabel: String = "Comms",
         drafts: DraftStore? = nil,
         listCache: ThreadListCache? = nil
@@ -76,6 +81,7 @@ public final class Session {
         self.listCache = listCache ?? .shared(for: origin)
         self.store = store
         self.backendFactory = backendFactory
+        self.checker = checker
         self.deviceLabel = deviceLabel
         #if os(macOS)
         self.signer = signer ?? DeviceSignInSigner(origin: origin, store: store, flow: LoopbackRedirectFlow.systemBrowser())
@@ -84,11 +90,32 @@ public final class Session {
         #endif
     }
 
-    /// Browser sign-in, then verify capabilities. A server that is not a supported Comms
+    /// Look at the address, then browser sign-in, then verify capabilities. A server that is not a supported Comms
     /// server has the fresh token revoked and leaves the session `.failed`.
     public func signIn() async {
-        guard state != .signingIn, state != .verifying else { return }
-        guard let signer else { return fail("Sign-in is not available on this platform yet.") }
+        guard state != .checking, state != .signingIn, state != .verifying else { return }
+        guard signer != nil else { return fail("Sign-in is not available on this platform yet.") }
+        if let checker {
+            state = .checking
+            guard accept(await checker.check(origin)) else { return }
+        }
+        await signInWithBrowser()
+    }
+
+    /// Whether sign-in can go on; otherwise the state says what is missing.
+    private func accept(_ check: ServerCheck) -> Bool {
+        switch check {
+        case .ready: return true
+        case .commsOff: backend = nil; state = .commsOff
+        case .unreachable: fail("Can't reach this server. Check the address, and that the Mac running Prism Server is on and online.")
+        case .notPrism: fail("There's no Prism Server at this address. Check it for typos.")
+        case .tooOld: fail("This Prism Server is too old for Comms. On the Mac that runs it, open Terminal, paste the install line from prism.pub/download again, then try again.")
+        }
+        return false
+    }
+
+    private func signInWithBrowser() async {
+        guard let signer else { return }
         state = .signingIn
         do {
             try await signer.signIn(label: deviceLabel)
@@ -108,7 +135,7 @@ public final class Session {
     /// Use a saved token, if any: verify capabilities, then `.ready`. With no network the
     /// session goes `.offline` and keeps the token (never back to the sign-in screen).
     public func restore() async {
-        guard state != .signingIn, state != .verifying, !isRetrying else { return }
+        guard state != .checking, state != .signingIn, state != .verifying, !isRetrying else { return }
         let token: String?
         do { token = try store.token(for: origin) } catch { return fail("Could not read the saved sign-in.") }
         guard token != nil else { state = .signedOut; return }
@@ -117,13 +144,23 @@ public final class Session {
 
     /// From `.offline`: verify the saved token again (the Retry button, and the automatic
     /// retries while offline). The state stays `.offline` until the answer is known.
+    /// From `.commsOff` the same, or, when there is no sign-in yet, look again and go on to it.
     public func retry() async {
-        guard isOffline, !isRetrying else { return }
+        guard isOffline || state == .commsOff, !isRetrying else { return }
         isRetrying = true
-        defer { isRetrying = false }
-        let token = try? store.token(for: origin)
-        guard token != nil else { state = .signedOut; return }
-        await verify(quietly: true)
+        if hasStoredToken {
+            await verify(quietly: true)
+            isRetrying = false
+            return
+        }
+        guard state == .commsOff, let checker else {
+            isRetrying = false
+            state = .signedOut
+            return
+        }
+        let found = accept(await checker.check(origin))
+        isRetrying = false
+        if found { await signInWithBrowser() }
     }
 
     /// Revoke the device token and return to the sign-in screen.
@@ -177,6 +214,10 @@ public final class Session {
             listCache.clear()
             backend = nil
             state = .signedOut
+        } catch let error as PrismError where error.serverCode == "comms_disabled" {
+            // 404 on every Comms route while the module is off: switched back on, the token works.
+            backend = nil
+            state = .commsOff
         } catch {
             // Network trouble: keep the token and offer Retry, never a fresh sign-in.
             backend = nil
@@ -216,7 +257,8 @@ public final class Session {
         case .denied: return "Sign-in was denied."
         case .timedOut: return "Sign-in timed out."
         case .unreachable: return "Could not reach the server."
-        default: return "Sign-in failed."
+        // The cause (never a token or code), so that a failure can be diagnosed.
+        default: return "Sign-in failed. \(error.localizedDescription)"
         }
     }
 }
